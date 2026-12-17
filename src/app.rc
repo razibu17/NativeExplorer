@@ -1,0 +1,133 @@
+#include <windows.h>
+#include "resource.h"
+#pragma code_page(65001)
+
+IDI_APP ICON "app.ico"
+
+IDR_MAINMENU MENU
+BEGIN
+    POPUP "&Fichier"
+    BEGIN
+        MENUITEM "Nouvel onglet\tCtrl+T", IDM_NEW_TAB
+        MENUITEM "Fermer l'onglet\tCtrl+W", IDM_CLOSE_TAB
+        MENUITEM "Onglet suivant\tCtrl+Tab", IDM_NEXT_TAB
+        MENUITEM "Onglet précédent\tCtrl+Maj+Tab", IDM_PREV_TAB
+        MENUITEM SEPARATOR
+        MENUITEM "Nouveau dossier\tCtrl+Maj+N", IDM_NEW_FOLDER
+        MENUITEM "Ouvrir le terminal ici", IDM_OPEN_TERMINAL
+        MENUITEM SEPARATOR
+        MENUITEM "Quitter", IDM_EXIT
+    END
+    POPUP "&Édition"
+    BEGIN
+        MENUITEM "Annuler\tCtrl+Z", IDM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Couper\tCtrl+X", IDM_CUT
+        MENUITEM "Copier\tCtrl+C", IDM_COPY
+        MENUITEM "Coller\tCtrl+V", IDM_PASTE
+        MENUITEM "Copier le chemin\tCtrl+Maj+C", IDM_COPY_PATH
+        MENUITEM SEPARATOR
+        MENUITEM "Copier vers l'autre panneau\tF6", IDM_COPY_OTHER
+        MENUITEM "Déplacer vers l'autre panneau\tMaj+F6", IDM_MOVE_OTHER
+        MENUITEM SEPARATOR
+        MENUITEM "Renommer\tF2", IDM_RENAME
+        MENUITEM "Supprimer\tSuppr", IDM_DELETE
+        MENUITEM "Supprimer définitivement\tMaj+Suppr", IDM_DELETE_PERMANENT
+        MENUITEM SEPARATOR
+        MENUITEM "Tout sélectionner\tCtrl+A", IDM_SELECT_ALL
+        MENUITEM "Propriétés\tAlt+Entrée", IDM_PROPERTIES
+    END
+    POPUP "&Affichage"
+    BEGIN
+        MENUITEM "Grandes icônes\tCtrl+Maj+2", IDM_VIEW_LARGE
+        MENUITEM "Icônes moyennes\tCtrl+Maj+3", IDM_VIEW_MEDIUM
+        MENUITEM "Petites icônes\tCtrl+Maj+4", IDM_VIEW_SMALL
+        MENUITEM "Liste\tCtrl+Maj+5", IDM_VIEW_LIST
+        MENUITEM "Détails\tCtrl+Maj+6", IDM_VIEW_DETAILS
+        MENUITEM SEPARATOR
+        MENUITEM "Arborescence des dossiers\tCtrl+Maj+E", IDM_TOGGLE_TREE
+        MENUITEM "Double panneau\tF9", IDM_TOGGLE_DUAL
+        MENUITEM "Volet d'aperçu\tAlt+P", IDM_TOGGLE_PREVIEW
+        MENUITEM "Fichiers cachés\tCtrl+H", IDM_TOGGLE_HIDDEN
+        MENUITEM "Calculer la taille des dossiers\tCtrl+Maj+S", IDM_FOLDER_SIZES
+        MENUITEM SEPARATOR
+        POPUP "Thème"
+        BEGIN
+            MENUITEM "Système", IDM_THEME_SYSTEM
+            MENUITEM "Clair", IDM_THEME_LIGHT
+            MENUITEM "Sombre", IDM_THEME_DARK
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "Actualiser\tF5", IDM_REFRESH
+    END
+    POPUP "A&ller"
+    BEGIN
+        MENUITEM "Précédent\tAlt+Gauche", IDM_GO_BACK
+        MENUITEM "Suivant\tAlt+Droite", IDM_GO_FORWARD
+        MENUITEM "Dossier parent\tAlt+Haut", IDM_GO_UP
+        MENUITEM SEPARATOR
+        MENUITEM "Barre d'adresse\tCtrl+L", IDM_FOCUS_ADDRESS
+        MENUITEM "Rechercher dans le dossier\tCtrl+F", IDM_FOCUS_SEARCH
+        MENUITEM "Recherche récursive\tCtrl+Maj+F", IDM_SEARCH
+        MENUITEM "Expressions régulières\tCtrl+Maj+R", IDM_TOGGLE_REGEX
+        MENUITEM SEPARATOR
+        MENUITEM "Lecteur du panneau gauche\tAlt+F1", IDM_DRIVE_LEFT
+        MENUITEM "Lecteur du panneau droit\tAlt+F2", IDM_DRIVE_RIGHT
+        MENUITEM SEPARATOR
+        MENUITEM "Changer de panneau\tTab", IDM_SWITCH_PANE
+    END
+    POPUP "&?", HELP
+    BEGIN
+        MENUITEM "Raccourcis clavier\tF1", IDM_HELP_SHORTCUTS
+        MENUITEM "Syntaxe de recherche", IDM_HELP_SEARCH
+        MENUITEM SEPARATOR
+        MENUITEM "À propos de Native Explorer", IDM_HELP_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    VK_LEFT,    IDM_GO_BACK,          VIRTKEY, ALT
+    VK_RIGHT,   IDM_GO_FORWARD,       VIRTKEY, ALT
+    VK_UP,      IDM_GO_UP,            VIRTKEY, ALT
+    VK_F5,      IDM_REFRESH,          VIRTKEY
+    "L",        IDM_FOCUS_ADDRESS,    VIRTKEY, CONTROL
+    "D",        IDM_FOCUS_ADDRESS,    VIRTKEY, ALT
+    "F",        IDM_FOCUS_SEARCH,     VIRTKEY, CONTROL
+    "E",        IDM_FOCUS_SEARCH,     VIRTKEY, CONTROL
+    "F",        IDM_SEARCH,           VIRTKEY, CONTROL, SHIFT
+    "A",        IDM_SELECT_ALL,       VIRTKEY, CONTROL
+    "C",        IDM_COPY,             VIRTKEY, CONTROL
+    "C",        IDM_COPY_PATH,        VIRTKEY, CONTROL, SHIFT
+    "X",        IDM_CUT,              VIRTKEY, CONTROL
+    "V",        IDM_PASTE,            VIRTKEY, CONTROL
+    "H",        IDM_TOGGLE_HIDDEN,    VIRTKEY, CONTROL
+    "N",        IDM_NEW_FOLDER,       VIRTKEY, CONTROL, SHIFT
+    "T",        IDM_NEW_TAB,          VIRTKEY, CONTROL
+    "W",        IDM_CLOSE_TAB,        VIRTKEY, CONTROL
+    VK_F4,      IDM_CLOSE_TAB,        VIRTKEY, CONTROL
+    VK_TAB,     IDM_NEXT_TAB,         VIRTKEY, CONTROL
+    VK_TAB,     IDM_PREV_TAB,         VIRTKEY, CONTROL, SHIFT
+    VK_TAB,     IDM_SWITCH_PANE,      VIRTKEY
+    VK_F9,      IDM_TOGGLE_DUAL,      VIRTKEY
+    "E",        IDM_TOGGLE_TREE,      VIRTKEY, CONTROL, SHIFT
+    "P",        IDM_TOGGLE_PREVIEW,   VIRTKEY, ALT
+    "2",        IDM_VIEW_LARGE,       VIRTKEY, CONTROL, SHIFT
+    "3",        IDM_VIEW_MEDIUM,      VIRTKEY, CONTROL, SHIFT
+    "4",        IDM_VIEW_SMALL,       VIRTKEY, CONTROL, SHIFT
+    "5",        IDM_VIEW_LIST,        VIRTKEY, CONTROL, SHIFT
+    "6",        IDM_VIEW_DETAILS,     VIRTKEY, CONTROL, SHIFT
+    VK_F6,      IDM_COPY_OTHER,       VIRTKEY
+    VK_F6,      IDM_MOVE_OTHER,       VIRTKEY, SHIFT
+    VK_DELETE,  IDM_DELETE,           VIRTKEY
+    VK_DELETE,  IDM_DELETE_PERMANENT, VIRTKEY, SHIFT
+    VK_F2,      IDM_RENAME,           VIRTKEY
+    VK_ESCAPE,  IDM_ESCAPE,           VIRTKEY
+    VK_RETURN,  IDM_PROPERTIES,       VIRTKEY, ALT
+    "Z",        IDM_UNDO,             VIRTKEY, CONTROL
+    "S",        IDM_FOLDER_SIZES,     VIRTKEY, CONTROL, SHIFT
+    "R",        IDM_TOGGLE_REGEX,     VIRTKEY, CONTROL, SHIFT
+    VK_F1,      IDM_DRIVE_LEFT,       VIRTKEY, ALT
+    VK_F2,      IDM_DRIVE_RIGHT,      VIRTKEY, ALT
+    VK_F1,      IDM_HELP_SHORTCUTS,   VIRTKEY
+END

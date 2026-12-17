@@ -1,0 +1,25 @@
+.vs/
+x64/
+Win32/
+Debug/
+Release/
+*.user
+*.aps
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+
+# Sorties de compilation
+bin/
+obj/
+*.ilk
+*.pdb
+*.ipdb
+*.iobj
+*.obj
+*.exe
+
+# Sauvegardes locales du code source
+backup-*.zip

@@ -1,0 +1,86 @@
+#pragma once
+
+#define IDI_APP                 1
+#define IDR_ACCEL               2
+#define IDR_MAINMENU            3
+
+#define IDC_TREE                1001
+#define IDC_LIST                1002
+#define IDC_ADDRESS             1003
+#define IDC_FILTER              1004
+#define IDC_STATUS              1005
+#define IDC_LIST_RIGHT          1006
+#define IDC_SEARCH              1007
+#define IDC_CHK_RECURSIVE       1008
+#define IDC_TABS                1009
+#define IDC_BTN_BACK            1010
+#define IDC_BTN_FWD             1011
+#define IDC_BTN_UP              1012
+#define IDC_BTN_REFRESH         1013
+#define IDC_PREVIEW             1014
+#define IDC_TABS_RIGHT          1015
+#define IDC_BTN_VIEW            1016
+#define IDC_BTN_DUAL            1017
+#define IDC_BTN_PREVIEW         1018
+#define IDC_BTN_TREE            1019
+#define IDC_DRIVES              1020
+#define IDC_DRIVES_RIGHT        1021
+#define IDC_CHK_REGEX           1023
+
+#define IDM_NEW_FOLDER          2001
+#define IDM_OPEN_TERMINAL       2002
+#define IDM_EXIT                2003
+#define IDM_TOGGLE_HIDDEN       2101
+#define IDM_REFRESH             2102
+#define IDM_VIEW_LARGE          2110
+#define IDM_VIEW_MEDIUM         2111
+#define IDM_VIEW_SMALL          2112
+#define IDM_VIEW_LIST           2113
+#define IDM_VIEW_DETAILS        2114
+#define IDM_THEME_SYSTEM        2120
+#define IDM_THEME_LIGHT         2121
+#define IDM_THEME_DARK          2122
+#define IDM_GO_BACK             2201
+#define IDM_GO_FORWARD          2202
+#define IDM_GO_UP               2203
+#define IDM_FOCUS_ADDRESS       2204
+#define IDM_FOCUS_FILTER        2205
+#define IDM_SELECT_ALL          2206
+#define IDM_DELETE              2207
+#define IDM_RENAME              2208
+#define IDM_COPY                2209
+#define IDM_CUT                 2210
+#define IDM_PASTE               2211
+#define IDM_PROPERTIES          2212
+#define IDM_COPY_PATH           2213
+#define IDM_FOCUS_SEARCH        2214
+#define IDM_TOGGLE_DUAL         2215
+#define IDM_TOGGLE_PREVIEW      2216
+#define IDM_NEW_TAB             2217
+#define IDM_CLOSE_TAB           2218
+#define IDM_NEXT_TAB            2219
+#define IDM_PREV_TAB            2220
+#define IDM_SEARCH              2221
+#define IDM_DELETE_PERMANENT    2222
+#define IDM_SWITCH_PANE         2223
+#define IDM_COPY_OTHER          2224
+#define IDM_MOVE_OTHER          2225
+#define IDM_ESCAPE              2226
+#define IDM_TOGGLE_TREE         2227
+#define IDM_UNDO                2228
+#define IDM_DRIVE_LEFT          2229
+#define IDM_DRIVE_RIGHT         2230
+#define IDM_FOLDER_SIZES        2231
+#define IDM_TOGGLE_REGEX        2232
+#define IDM_HELP_SHORTCUTS      2233
+#define IDM_HELP_SEARCH         2234
+#define IDM_HELP_ABOUT          2235
+
+#define WM_ENUM_DONE            (WM_APP + 1)
+#define WM_SEARCH_CHUNK         (WM_APP + 2)
+#define WM_SEARCH_DONE          (WM_APP + 3)
+#define WM_SHELL_CHANGE         (WM_APP + 4)
+#define WM_THUMB_DONE           (WM_APP + 5)
+#define WM_FILEOP_DONE          (WM_APP + 6)
+#define WM_DIRSIZE_DONE         (WM_APP + 7)
+#define WM_DRIVES_DONE          (WM_APP + 8)
