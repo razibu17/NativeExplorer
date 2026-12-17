@@ -1,5 +1,11 @@
 #pragma once
 
+// Version de l'application (affichée dans le menu « ? » et la boîte « À propos »).
+#define APP_VERSION_MAJOR       0
+#define APP_VERSION_MINOR       1
+#define APP_VERSION_STR         "0.1"
+#define APP_VERSION_WSTR        L"0.1"
+
 #define IDI_APP                 1
 #define IDR_ACCEL               2
 #define IDR_MAINMENU            3
@@ -75,6 +81,7 @@
 #define IDM_HELP_SHORTCUTS      2233
 #define IDM_HELP_SEARCH         2234
 #define IDM_HELP_ABOUT          2235
+#define IDM_HELP_VERSION        2236
 
 #define WM_ENUM_DONE            (WM_APP + 1)
 #define WM_SEARCH_CHUNK         (WM_APP + 2)

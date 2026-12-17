@@ -2036,6 +2036,8 @@ void ExplorerWindow::UpdateMenuChecks() {
         undo_.empty() ? std::wstring(L"Annuler\tCtrl+Z") : (L"Annuler " + undo_.back().label + L"\tCtrl+Z");
     ModifyMenuW(m, IDM_UNDO, MF_BYCOMMAND | MF_STRING | (undo_.empty() ? MF_GRAYED : MF_ENABLED), IDM_UNDO,
                 undoText.c_str());
+    ModifyMenuW(m, IDM_HELP_VERSION, MF_BYCOMMAND | MF_STRING | MF_GRAYED, IDM_HELP_VERSION,
+                L"Version " APP_VERSION_WSTR);
     for (int i = 0; i < 3; ++i) {
         CheckMenuItem(m, static_cast<UINT>(IDM_THEME_SYSTEM + i),
                       MF_BYCOMMAND | (static_cast<int>(themeMode_) == i ? MF_CHECKED : MF_UNCHECKED));
@@ -4372,7 +4374,7 @@ void ExplorerWindow::ShowHelp(int id) {
     default:
         title = L"À propos de Native Explorer";
         text =
-            L"Native Explorer\n\n"
+            L"Native Explorer — version " APP_VERSION_WSTR L"\n\n"
             L"Explorateur de fichiers natif pour Windows (Win32, C++20).\n"
             L"Onglets, double panneau, aperçu, recherche récursive avec expressions régulières, "
             L"opérations sur les fichiers en arrière-plan avec annulation (Ctrl+Z).\n\n"

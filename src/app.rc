@@ -4,6 +4,33 @@
 
 IDI_APP ICON "app.ico"
 
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,0,0
+ PRODUCTVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040c04b0"
+        BEGIN
+            VALUE "FileDescription", "Native Explorer"
+            VALUE "FileVersion", APP_VERSION_STR
+            VALUE "InternalName", "NativeExplorer"
+            VALUE "OriginalFilename", "NativeExplorer.exe"
+            VALUE "ProductName", "Native Explorer"
+            VALUE "ProductVersion", APP_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x40c, 1200
+    END
+END
+
 IDR_MAINMENU MENU
 BEGIN
     POPUP "&Fichier"
@@ -82,6 +109,7 @@ BEGIN
         MENUITEM "Syntaxe de recherche", IDM_HELP_SEARCH
         MENUITEM SEPARATOR
         MENUITEM "À propos de Native Explorer", IDM_HELP_ABOUT
+        MENUITEM "Version", IDM_HELP_VERSION, GRAYED
     END
 END
 

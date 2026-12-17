@@ -1,5 +1,7 @@
 # Native Explorer
 
+**Version 0.1**
+
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies.
 The user interface is in **French**.
@@ -45,7 +47,7 @@ The user interface is in **French**.
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
 | **Shell integration** | The full Windows context menu ("Envoyer vers", "Nouveau", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
 | **Themes** | System, light or dark, including a dark menu bar, dark scroll bars and dark list headers. |
-| **Help** | The **?** menu at the top right lists keyboard shortcuts, search syntax and an About box. F1 shows the shortcuts. |
+| **Help** | The **?** menu at the top right lists keyboard shortcuts, search syntax, an About box and the version number. F1 shows the shortcuts. |
 
 ---
 
@@ -260,7 +262,7 @@ src/
   Thumbnails.*        background thumbnail loader
   TabStrip.*          custom-drawn tab strip
   Theme.*             light/dark palettes, dark-mode helpers, dark menu bar
-  app.rc, resource.h  menus, accelerators, icon, IDs
+  app.rc, resource.h  menus, accelerators, icon, IDs, version (APP_VERSION_* in resource.h)
   app.manifest        PerMonitorV2 DPI, long paths, Common Controls 6
 tests/
   FileOpsTest.cpp     automated file-operation test suite
