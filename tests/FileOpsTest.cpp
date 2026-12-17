@@ -151,6 +151,41 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(fr.Valid() && fr.Match(L"film.MKV", false) && !fr.Match(L"film.mkv", true), L"fichier: + regex");
         NameMatcher fl(L"file:*.jpg;*.png", false);
         CHECK(fl.Match(L"a.png", false) && !fl.Match(L"a.png", true) && !fl.Match(L"a.gif", false), L"file: + liste ';'");
+
+        const std::uint64_t MB = 1024ull * 1024;
+        NameMatcher x1(L"ext:pdf", false);
+        CHECK(!x1.Empty() && x1.Match(L"Rapport.PDF", false) && !x1.Match(L"a.pdf.txt", false) && !x1.Match(L"pdf", false) &&
+                  !x1.Match(L"dossier.pdf", true), L"ext: (casse, extension finale, fichiers seulement)");
+        NameMatcher x2(L"ext:.jpg,*.png;heic", false);
+        CHECK(x2.Match(L"a.jpg", false) && x2.Match(L"b.PNG", false) && x2.Match(L"c.heic", false) && !x2.Match(L"d.gif", false),
+              L"ext: liste avec , ; . et *.");
+        NameMatcher x3(L"mon rapport ext:docx", false);
+        CHECK(x3.Match(L"Mon Rapport 2026.docx", false) && !x3.Match(L"mon rapport.pdf", false) && !x3.Match(L"autre.docx", false),
+              L"ext: combiné avec un nom contenant des espaces");
+        NameMatcher s1(L"taille:>100Mo", false);
+        CHECK(s1.Match(L"a", false, 100 * MB + 1) && !s1.Match(L"a", false, 100 * MB) && !s1.Match(L"d", true, 500 * MB),
+              L"taille:> (strict, fichiers seulement)");
+        NameMatcher s2(L"taille:<=1ko", false);
+        CHECK(s2.Match(L"a", false, 1024) && !s2.Match(L"a", false, 1025) && s2.Match(L"a", false, 0), L"taille:<= (unité en minuscules)");
+        NameMatcher s3(L"size:1,5Go-2GB", false);
+        CHECK(s3.Match(L"a", false, 1536 * MB) && s3.Match(L"a", false, 2048 * MB) && !s3.Match(L"a", false, 1535 * MB),
+              L"taille: intervalle, virgule décimale, alias size:");
+        NameMatcher s4(L"taille:5Mo", false);
+        CHECK(s4.Match(L"a", false, 5 * MB) && s4.Match(L"a", false, 6 * MB - 1) && !s4.Match(L"a", false, 6 * MB) &&
+                  !s4.Match(L"a", false, 5 * MB - 1), L"taille: valeur seule = de 5 Mo à moins de 6 Mo");
+        NameMatcher s5(L"taille:vide", false);
+        CHECK(s5.Match(L"a", false, 0) && !s5.Match(L"a", false, 1), L"taille:vide");
+        NameMatcher s6(L"taille:>1Mo rapport ext:pdf", false);
+        CHECK(s6.Match(L"rapport final.pdf", false, 2 * MB) && !s6.Match(L"rapport final.pdf", false, MB) &&
+                  !s6.Match(L"note.pdf", false, 2 * MB), L"options combinées n'importe où");
+        NameMatcher s7(L"^IMG ext:jpg taille:>=1Mo", true);
+        CHECK(s7.Valid() && s7.Match(L"IMG_1.jpg", false, MB) && !s7.Match(L"x_IMG.jpg", false, MB), L"options + regex");
+        NameMatcher bad1(L"taille:>beaucoup", false);
+        CHECK(!bad1.Valid() && !bad1.Match(L"a", false, 1), L"taille invalide signalée");
+        NameMatcher bad2(L"ext:", false);
+        CHECK(!bad2.Valid() && !bad2.Match(L"a.txt", false), L"ext: vide signalé");
+        NameMatcher bad3(L"taille:1,2,3Mo", false);
+        CHECK(!bad3.Valid(), L"taille: nombre mal formé signalé");
     }
 
     wprintf(L"[ComputeDirSize]\n");

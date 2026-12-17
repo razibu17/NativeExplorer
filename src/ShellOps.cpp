@@ -567,11 +567,203 @@ struct NameMatcher::Impl {
     bool noPattern = false;  // préfixe de type seul (« dir: ») : tout élément du bon type
     std::vector<std::wstring> patterns;
     std::wregex re;
+    std::vector<std::wstring> exts;  // « ext: » : extensions en minuscules, sans le point
+    bool hasSize = false;            // « taille: » : intervalle [minSize, maxSize] en octets
+    std::uint64_t minSize = 0;
+    std::uint64_t maxSize = UINT64_MAX;
 };
+
+namespace {
+
+std::wstring LowerCopy(std::wstring s) {
+    for (auto& c : s) {
+        c = static_cast<wchar_t>(towlower(c));
+    }
+    return s;
+}
+
+// « 1,5Go » -> octets. *unit reçoit la taille de l'unité (1 pour les octets).
+bool ParseSizeValue(const std::wstring& text, std::uint64_t* bytes, std::uint64_t* unit) {
+    size_t i = 0;
+    std::wstring number;
+    while (i < text.size() && (iswdigit(text[i]) || text[i] == L',' || text[i] == L'.')) {
+        number += text[i] == L',' ? L'.' : text[i];
+        ++i;
+    }
+    if (number.empty() || number == L".") {
+        return false;
+    }
+    const std::wstring suffix = LowerCopy(text.substr(i));
+    struct Unit {
+        const wchar_t* name;
+        std::uint64_t size;
+    };
+    static const Unit units[] = {{L"", 1},           {L"o", 1},           {L"b", 1},
+                                 {L"k", 1ull << 10}, {L"ko", 1ull << 10}, {L"kb", 1ull << 10},
+                                 {L"m", 1ull << 20}, {L"mo", 1ull << 20}, {L"mb", 1ull << 20},
+                                 {L"g", 1ull << 30}, {L"go", 1ull << 30}, {L"gb", 1ull << 30},
+                                 {L"t", 1ull << 40}, {L"to", 1ull << 40}, {L"tb", 1ull << 40}};
+    // Analyse indépendante de la locale (wcstod attend une virgule en français).
+    double v = 0;
+    double scale = 0;
+    for (wchar_t c : number) {
+        if (c == L'.') {
+            if (scale != 0) {
+                return false;  // deux séparateurs décimaux
+            }
+            scale = 0.1;
+        } else if (scale == 0) {
+            v = v * 10 + (c - L'0');
+        } else {
+            v += (c - L'0') * scale;
+            scale /= 10;
+        }
+        if (v > 1e20) {
+            return false;
+        }
+    }
+    for (const auto& u : units) {
+        if (suffix == u.name) {
+            if (v * static_cast<double>(u.size) > 1.8e19) {
+                return false;
+            }
+            *bytes = static_cast<std::uint64_t>(v * static_cast<double>(u.size) + 0.5);
+            *unit = u.size;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Expression de « taille: » -> intervalle inclusif [lo, hi].
+bool ParseSizeFilter(const std::wstring& expr, std::uint64_t* lo, std::uint64_t* hi) {
+    const std::wstring e = LowerCopy(expr);
+    std::uint64_t v = 0;
+    std::uint64_t unit = 1;
+    if (e == L"vide" || e == L"empty" || e == L"0") {
+        *lo = 0;
+        *hi = 0;
+        return true;
+    }
+    const size_t dash = e.find(L'-');
+    if (dash != std::wstring::npos && dash > 0) {  // intervalle « 1Mo-10Mo »
+        std::uint64_t a = 0;
+        std::uint64_t b = 0;
+        if (!ParseSizeValue(e.substr(0, dash), &a, &unit) || !ParseSizeValue(e.substr(dash + 1), &b, &unit) || a > b) {
+            return false;
+        }
+        *lo = a;
+        *hi = b;
+        return true;
+    }
+    auto parseAfter = [&](size_t n) { return ParseSizeValue(e.substr(n), &v, &unit); };
+    if (e.rfind(L">=", 0) == 0 && parseAfter(2)) {
+        *lo = v;
+        return true;
+    }
+    if (e.rfind(L"<=", 0) == 0 && parseAfter(2)) {
+        *hi = v;
+        return true;
+    }
+    if (e.rfind(L">", 0) == 0 && parseAfter(1)) {
+        *lo = v == UINT64_MAX ? v : v + 1;
+        return true;
+    }
+    if (e.rfind(L"<", 0) == 0 && parseAfter(1)) {
+        if (v == 0) {
+            *lo = 1;  // « <0 » : rien
+            *hi = 0;
+        } else {
+            *hi = v - 1;
+        }
+        return true;
+    }
+    const size_t start = e.rfind(L"=", 0) == 0 ? 1 : 0;
+    if (!parseAfter(start)) {
+        return false;
+    }
+    // Valeur seule : « 5Mo » = de 5 Mo à moins de 6 Mo ; en octets, valeur exacte.
+    *lo = v;
+    *hi = unit == 1 ? v : v + unit - 1;
+    return true;
+}
+
+bool KeyIs(const std::wstring& token, const wchar_t* key, std::wstring* value) {
+    const size_t len = wcslen(key);
+    if (token.size() >= len && _wcsnicmp(token.c_str(), key, len) == 0) {
+        *value = token.substr(len);
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
 
 NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::make_unique<Impl>()) {
     impl_->regex = regex;
     std::wstring q = query.substr(0, 200);
+    // Options « ext: » et « taille: » / « size: », n'importe où dans la requête (séparées par des
+    // espaces) : retirées de la requête, le reste est le motif de nom.
+    {
+        std::wstring rest;
+        size_t i = 0;
+        while (i < q.size()) {
+            const bool tokenStart = i == 0 || q[i - 1] == L' ';
+            if (tokenStart && q[i] != L' ') {
+                size_t end = q.find(L' ', i);
+                if (end == std::wstring::npos) {
+                    end = q.size();
+                }
+                const std::wstring token = q.substr(i, end - i);
+                std::wstring value;
+                if (KeyIs(token, L"ext:", &value)) {
+                    size_t s = 0;
+                    while (s <= value.size()) {
+                        size_t e = value.find_first_of(L",;", s);
+                        if (e == std::wstring::npos) {
+                            e = value.size();
+                        }
+                        std::wstring x = value.substr(s, e - s);
+                        while (!x.empty() && (x.front() == L'*' || x.front() == L'.')) {
+                            x.erase(0, 1);
+                        }
+                        if (!x.empty()) {
+                            impl_->exts.push_back(LowerCopy(x));
+                        }
+                        s = e + 1;
+                    }
+                    if (impl_->exts.empty()) {
+                        error_ = L"Option ext: sans extension (exemple : ext:pdf ou ext:jpg,png)";
+                        empty_ = false;  // requête invalide : ne correspond à rien
+                        return;
+                    }
+                } else if (KeyIs(token, L"taille:", &value) || KeyIs(token, L"size:", &value)) {
+                    if (!ParseSizeFilter(value, &impl_->minSize, &impl_->maxSize)) {
+                        error_ = L"Taille invalide : « " + value + L" » (exemples : taille:>100Mo, taille:1Mo-1Go, taille:vide)";
+                        empty_ = false;  // requête invalide : ne correspond à rien
+                        return;
+                    }
+                    impl_->hasSize = true;
+                } else {
+                    rest += token;
+                    i = end;
+                    continue;
+                }
+                i = end;
+                while (i < q.size() && q[i] == L' ') {
+                    ++i;  // l'option et les espaces qui la suivent
+                }
+                continue;
+            }
+            rest += q[i];
+            ++i;
+        }
+        while (!rest.empty() && rest.back() == L' ') {
+            rest.pop_back();
+        }
+        q = rest;
+    }
+    const bool hasOptions = !impl_->exts.empty() || impl_->hasSize;
     // Préfixe de type : « file: » / « fichier: » = fichiers seulement, « dir: » / « dossier: » =
     // dossiers seulement (insensible à la casse, espaces autorisés après les deux-points).
     const size_t lead = q.find_first_not_of(L' ');
@@ -597,7 +789,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
     }
     empty_ = q.empty();
     if (empty_) {
-        empty_ = kind_ == Kind::Any;  // « dir: » seul = tous les dossiers (le filtre de type reste actif)
+        empty_ = kind_ == Kind::Any && !hasOptions;  // « dir: » seul = tous les dossiers
         impl_->noPattern = true;
         return;
     }
@@ -630,12 +822,12 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
         start = end + 1;
     }
     impl_->noPattern = impl_->patterns.empty();  // « file: ; » : que des séparateurs
-    empty_ = impl_->noPattern && kind_ == Kind::Any;
+    empty_ = impl_->noPattern && kind_ == Kind::Any && !hasOptions;
 }
 
 NameMatcher::~NameMatcher() = default;
 
-bool NameMatcher::Match(const wchar_t* name, bool isDir) const {
+bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size) const {
     if (empty_) {
         return true;
     }
@@ -644,6 +836,24 @@ bool NameMatcher::Match(const wchar_t* name, bool isDir) const {
     }
     if ((kind_ == Kind::Files && isDir) || (kind_ == Kind::Dirs && !isDir)) {
         return false;
+    }
+    if (!impl_->exts.empty() || impl_->hasSize) {
+        if (isDir) {
+            return false;  // extension et taille : fichiers seulement
+        }
+        if (impl_->hasSize && (size < impl_->minSize || size > impl_->maxSize)) {
+            return false;
+        }
+        if (!impl_->exts.empty()) {
+            const wchar_t* dot = PathFindExtensionW(name);
+            if (!dot || dot[0] != L'.' || dot[1] == 0) {
+                return false;
+            }
+            const std::wstring ext = LowerCopy(dot + 1);
+            if (std::find(impl_->exts.begin(), impl_->exts.end(), ext) == impl_->exts.end()) {
+                return false;
+            }
+        }
     }
     if (impl_->noPattern) {
         return true;
@@ -735,7 +945,8 @@ void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showH
             const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             const bool reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             const std::wstring full = JoinPath(dir, fd.cFileName);
-            if (matcher.Match(fd.cFileName, isDir)) {
+            const std::uint64_t fileSize = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+            if (matcher.Match(fd.cFileName, isDir, fileSize)) {
                 FileItem item;
                 item.name = fd.cFileName;
                 item.path = full;

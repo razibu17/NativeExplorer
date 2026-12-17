@@ -83,8 +83,9 @@ public:
     bool Valid() const { return error_.empty(); }
     const std::wstring& Error() const { return error_; }
     bool Empty() const { return empty_; }
-    // isDir : utilisé par les préfixes « file: » / « dir: » (fichiers seulement / dossiers seulement).
-    bool Match(const wchar_t* name, bool isDir = false) const;
+    // isDir : préfixes « file: » / « dir: ». size : option « taille: ». Les options « ext: » et
+    // « taille: » ne retiennent que des fichiers.
+    bool Match(const wchar_t* name, bool isDir = false, std::uint64_t size = 0) const;
 
     enum class Kind { Any, Files, Dirs };
     Kind TypeFilter() const { return kind_; }

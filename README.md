@@ -40,7 +40,7 @@ The user interface is in **French**.
 | **Folder tree** | Favorites (personal folders) and "Ce PC". The tree follows the current folder and updates when a USB drive is plugged in or removed. |
 | **Views** | Large icons and medium icons (both with thumbnails), small icons, list, details. Ctrl+mouse wheel switches view. |
 | **Preview pane** | Alt+P. Shows images, text and source files, plus the Shell preview handlers (PDF, Office…), which run **out of process**. |
-| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes for files only or folders only. |
+| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes, `ext:` and `taille:` filters. |
 | **Background navigation** | Opening a folder, Back/Forward, restored tabs, shortcuts and the tree are checked and loaded on background threads. An unreachable network share never freezes the window. |
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
@@ -117,6 +117,28 @@ Start the query with a type prefix. It works in both normal and regex mode, in t
 | `file:\.(mp4\|mkv)$` | in regex mode: video files only |
 
 The French aliases `fichier:` and `dossier:` work too. Prefixes are case-insensitive, and spaces after the colon are ignored.
+
+### Extension and size
+
+These options can go **anywhere** in the query, separated by spaces. You can combine them with each other, with a name pattern and with `file:`. They keep only files, since folders have no size.
+
+| Option | Matches |
+|---|---|
+| `ext:pdf` | files with the `.pdf` extension (case-insensitive) |
+| `ext:jpg,png,heic` | any of several extensions (`,` or `;`; `.jpg` and `*.jpg` are accepted too) |
+| `taille:>100Mo` | larger than 100 MB. Also `<`, `>=`, `<=` |
+| `taille:1Mo-1Go` | between 1 MB and 1 GB (inclusive) |
+| `taille:5Mo` | from 5 MB up to, but not including, 6 MB. A value in bytes (`taille:512`) is exact |
+| `taille:vide` | empty files (0 bytes) |
+
+- **Alias:** `size:` works as well as `taille:`.
+- **Units:** `o`, `Ko`, `Mo`, `Go`, `To`, or `B`/`KB`/`MB`/`GB`/`TB`, with `k`/`m`/`g`/`t` as short forms. They are case-insensitive and base 1024, like the Size column. Decimals can use a comma or a point (`taille:>1,5Go`).
+- **Errors:** an invalid value is reported in the status bar.
+
+**Examples**
+- `rapport ext:pdf taille:>1Mo`: PDFs whose name contains "rapport" and that are larger than 1 MB
+- `ext:mp4,mkv taille:>1Go`: videos larger than 1 GB (with "Sous-dossiers", across the whole tree)
+- `^IMG_ ext:jpg` in regex mode: JPEG files whose name starts with "IMG_"
 
 ### Regex mode
 

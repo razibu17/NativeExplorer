@@ -2989,7 +2989,7 @@ void ExplorerWindow::ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState*
         tab.filterError = matcher.Error();
     }
     for (const auto& item : tab.allItems) {
-        if (filtering && !matcher.Match(item.name.c_str(), item.isDir)) {
+        if (filtering && !matcher.Match(item.name.c_str(), item.isDir, item.size)) {
             continue;
         }
         tab.viewItems.push_back(item);
@@ -4726,6 +4726,13 @@ void ExplorerWindow::ShowHelp(int id) {
             L"file:rapport\tfichiers seulement (aussi « fichier: »)\n"
             L"dir:photo*\tdossiers seulement (aussi « dossier: »)\n"
             L"dir:\t\ttous les dossiers\n\n"
+            L"OPTIONS (n'importe où, combinables, fichiers seulement)\n"
+            L"ext:pdf\t\textension (plusieurs : ext:jpg,png)\n"
+            L"taille:>100Mo\tplus de 100 Mo (aussi <, >=, <=)\n"
+            L"taille:1Mo-1Go\tentre deux tailles\n"
+            L"taille:5Mo\tde 5 Mo à moins de 6 Mo\n"
+            L"taille:vide\tfichiers vides\n"
+            L"Unités : o, Ko, Mo, Go, To (base 1024). Ex. : rapport ext:pdf taille:>1Mo\n\n"
             L"MODE REGEX (bouton « .* » ou Ctrl+Maj+R)\n"
             L"Expressions régulières ECMAScript, sans distinction de casse, cherchées dans le nom :\n"
             L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"
