@@ -40,8 +40,10 @@ The user interface is in **French**.
 | **Folder tree** | Favorites (personal folders) and "Ce PC". The tree follows the current folder and updates when a USB drive is plugged in or removed. |
 | **Views** | Large icons and medium icons (both with thumbnails), small icons, list, details. Ctrl+mouse wheel switches view. |
 | **Preview pane** | Alt+P. Shows images, text and source files, plus the Shell preview handlers (PDF, Office…), which run **out of process**. |
-| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**. |
+| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes for files only or folders only. |
+| **Background navigation** | Opening a folder, Back/Forward, restored tabs, shortcuts and the tree are checked and loaded on background threads. An unreachable network share never freezes the window. |
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
+| **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
 | **Undo** | Ctrl+Z undoes the last copy, move, rename or Recycle Bin deletion. |
 | **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculer la taille" in the context menu). |
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
@@ -65,6 +67,7 @@ All copy, move, delete and paste operations go through `IFileOperation`, the sam
 - **Search results across folders.** A context menu on results from several folders shows Native Explorer's own menu (Ouvrir, Couper, Copier, Supprimer, Copier le chemin, Propriétés), which acts on **all** selected items. The Windows menu can only handle items from one folder and would silently act on a subset.
 - **Context-menu actions behave like the shortcuts.** "Copier", "Couper", "Coller" and "Supprimer" from the Windows context menu go through the same background, undoable code path as the keyboard shortcuts.
 - **Drag and drop** is handed to the Windows Shell drop target, which also copies on its own thread and implements the "optimized move" protocol correctly.
+- **Navigation never freezes the window.** Every path is checked on a background thread before the window changes. That covers the folder you open, the address bar, Back/Forward, restored tabs, `.lnk` shortcuts and drive roots. Expanding a node in the tree also loads its subfolders in the background, with "Chargement…" shown meanwhile. An unreachable server takes about 20 seconds to time out, and during that time you can keep working. When the check finishes, a missing folder shows a message in the status bar, and a restored tab whose folder has gone is closed.
 - **No "Insert a disk" popups.** The process runs with `SEM_FAILCRITICALERRORS`, so touching an empty card reader or DVD drive simply fails instead of showing a system dialog.
 
 ---
@@ -100,6 +103,20 @@ The search box (Ctrl+F) filters the current folder as you type.
 | `*.jpg;*.png;*.heic` | any of several patterns, separated by `;` |
 
 Matching is case-insensitive.
+
+### Files only / folders only
+
+Start the query with a type prefix. It works in both normal and regex mode, in the folder filter and in the recursive search.
+
+| Query | Matches |
+|---|---|
+| `file:rapport` | **files** whose name contains "rapport" (folders are excluded) |
+| `dir:photo*` | **folders** whose name starts with "photo" |
+| `dir:` | every folder (`file:` alone: every file) |
+| `file:*.jpg;*.png` | the prefix applies to the whole `;` list |
+| `file:\.(mp4\|mkv)$` | in regex mode: video files only |
+
+The French aliases `fichier:` and `dossier:` work too. Prefixes are case-insensitive, and spaces after the colon are ignored.
 
 ### Regex mode
 
@@ -297,12 +314,10 @@ Delete the key to reset everything.
 ## Known limitations and roadmap
 
 **Known limitations**
-- Some checks still run on the UI thread when you *navigate*: a single attribute check of the target folder, and the tree expansion. On an unreachable network share these can freeze the window for a few seconds.
 - Drag-and-drop operations are performed by the Windows Shell and are not recorded for Ctrl+Z.
 - A permanent delete (Shift+Del) cannot be undone. That is by design.
 
 **Ideas for future versions**
-- Move the remaining navigation checks and the tree population to background threads.
 - "Copier avec vérification": compare SHA-256 hashes after copying, for backups.
 - Jump to the nearest existing parent when the current folder disappears (USB drive removed).
 - Remember the last folder per drive and per pane.

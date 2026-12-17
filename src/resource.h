@@ -91,3 +91,5 @@
 #define WM_FILEOP_DONE          (WM_APP + 6)
 #define WM_DIRSIZE_DONE         (WM_APP + 7)
 #define WM_DRIVES_DONE          (WM_APP + 8)
+#define WM_NAV_RESOLVED         (WM_APP + 9)
+#define WM_TREE_CHILDREN        (WM_APP + 10)

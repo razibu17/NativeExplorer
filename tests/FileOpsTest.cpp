@@ -141,6 +141,16 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(!bad.Valid() && !bad.Match(L"abc"), L"regex invalide signalée, ne correspond à rien");
         NameMatcher e(L"", true);
         CHECK(e.Empty() && e.Match(L"x"), L"requête vide = tout");
+        NameMatcher f(L"file:rapport", false);
+        CHECK(f.Match(L"rapport.pdf", false) && !f.Match(L"rapports", true), L"file: = fichiers seulement");
+        NameMatcher d(L"DIR: photo*", false);
+        CHECK(d.Match(L"Photos 2026", true) && !d.Match(L"photo.jpg", false), L"dir: = dossiers seulement (casse, espace)");
+        NameMatcher dAll(L"dossier:", false);
+        CHECK(!dAll.Empty() && dAll.Match(L"x", true) && !dAll.Match(L"y.txt", false), L"dossier: seul = tous les dossiers");
+        NameMatcher fr(L"fichier:\\.(mp4|mkv)$", true);
+        CHECK(fr.Valid() && fr.Match(L"film.MKV", false) && !fr.Match(L"film.mkv", true), L"fichier: + regex");
+        NameMatcher fl(L"file:*.jpg;*.png", false);
+        CHECK(fl.Match(L"a.png", false) && !fl.Match(L"a.png", true) && !fl.Match(L"a.gif", false), L"file: + liste ';'");
     }
 
     wprintf(L"[ComputeDirSize]\n");

@@ -69,7 +69,22 @@ struct Tab {
 
     SelState saved;
     bool hasSaved = false;
+
+    // Navigation en cours de vérification (thread de résolution) : rien n'est modifié avant
+    // la réponse, les réponses périmées (navGen différent) sont ignorées.
+    std::uint64_t navGen = 0;
+    bool navPending = false;
+    std::wstring navTarget;        // chemin demandé (affiché pendant la vérification)
+    bool navHistory = false;       // la requête en cours est un Précédent / Suivant
+    size_t navHistoryFirst = 0;    // premier index d'historique essayé par cette requête
+    bool navBack = false;
+    bool navAddHistory = false;
+    std::wstring navSelect;
+    std::vector<size_t> navHistoryIndices;  // index d'historique de chaque candidat envoyé au thread
 };
+
+// Que faire si le chemin demandé est un fichier (et non un raccourci vers un dossier).
+enum class NavFileMode { Open, Select };
 
 struct Pane {
     HWND list = nullptr;
@@ -155,8 +170,14 @@ private:
 
     // Navigation
     void Navigate(int paneIndex, const std::wstring& path, bool addHistory, const std::wstring& selectPath = {});
-    bool NavigateTab(int paneIndex, Tab& tab, const std::wstring& path, bool addHistory,
-                     const std::wstring& selectPath = {});
+    void NavigateTab(Tab& tab, const std::wstring& path, bool addHistory, const std::wstring& selectPath = {},
+                     NavFileMode fileMode = NavFileMode::Open);
+    void StartNavJob(Tab& tab, std::vector<std::wstring> candidates, bool history, bool addHistory,
+                     const std::wstring& selectPath, NavFileMode fileMode);
+    void OnNavResolved(LPARAM lParam);
+    void CommitNavigation(int paneIndex, Tab& tab, const std::wstring& full, bool addHistory,
+                          const std::wstring& selectPath);
+    void NavigationFailed(int paneIndex, Tab& tab, const std::wstring& path, DWORD error);
     void GoBack();
     void GoForward();
     void GoUp();
@@ -215,6 +236,7 @@ private:
     HTREEITEM AddTreeItem(HTREEITEM parent, const std::wstring& title, const std::wstring& path, bool hasChildren,
                           int kind, int icon, HTREEITEM insertAfter = TVI_LAST);
     void PopulateTreeChildren(HTREEITEM item);
+    void OnTreeChildren(LPARAM lParam);
     void SyncTreeToPath(const std::wstring& path);
     HTREEITEM FindChildByPath(HTREEITEM parent, const std::wstring& path);
     std::wstring TreeItemPath(HTREEITEM item) const;
@@ -325,6 +347,12 @@ private:
     ULONG notifyId_ = 0;
     std::vector<std::wstring> watched_;
     HTREEITEM pendingTreeNav_ = nullptr;
+    HWND lastFocus_ = nullptr;
+    bool closePrompt_ = false;  // question « fermer à la fin des opérations ? » affichée  // contrôle à remettre au premier plan quand la fenêtre est réactivée
+    std::uint64_t nextNavGen_ = 1;
+    std::uint64_t nextTreeNodeId_ = 1;
+    std::unordered_map<std::uint64_t, HTREEITEM> treeItems_;  // id de nœud -> élément (réponses asynchrones)
+    std::wstring treeSyncTarget_;  // dossier à sélectionner dans l'arbre dès que ses parents sont chargés
 
     // Opérations de fichiers en arrière-plan
     FileOpManager fileOps_;

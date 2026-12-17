@@ -51,12 +51,14 @@ constexpr size_t kMaxUndo = 20;
 constexpr size_t kMaxSearchResults = 50000;
 constexpr size_t kMaxOpenAtOnce = 20;
 
-enum TreeKind { kTreeFavorites = 1, kTreeThisPC = 2, kTreeFolder = 3 };
+enum TreeKind { kTreeFavorites = 1, kTreeThisPC = 2, kTreeFolder = 3, kTreeLoading = 4 };
 
 struct TreeNode {
+    std::uint64_t id = 0;
     std::wstring path;
     int kind = kTreeFolder;
     bool populated = false;
+    bool loading = false;  // sous-dossiers en cours d'énumération (thread)
 };
 
 TreeNode* NodeOf(HWND tree, HTREEITEM item) {
@@ -380,6 +382,135 @@ bool IsDirectory(const std::wstring& path) {
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// --- Résolution des chemins en arrière-plan ------------------------------------------------------
+// Toute vérification d'un chemin (existence, variables d'environnement, raccourci .lnk) se fait
+// ici : sur un partage réseau injoignable, elle peut prendre des dizaines de secondes.
+
+enum class NavOutcome { Folder, OpenFile, NotFound };
+
+struct NavJob {
+    HWND hwnd = nullptr;
+    std::uint64_t tabId = 0;
+    std::uint64_t navGen = 0;
+    std::vector<std::wstring> candidates;  // un chemin, ou les entrées d'historique à essayer dans l'ordre
+    bool history = false;
+    NavFileMode fileMode = NavFileMode::Open;
+};
+
+struct NavResult {
+    std::uint64_t tabId = 0;
+    std::uint64_t navGen = 0;
+    NavOutcome outcome = NavOutcome::NotFound;
+    std::wstring path;    // dossier (normalisé) ou fichier à ouvrir
+    std::wstring select;  // élément à sélectionner (fichier passé en mode Select)
+    size_t candidate = 0; // index du candidat retenu
+    DWORD error = 0;
+};
+
+void ResolveOne(const std::wstring& raw, NavFileMode fileMode, NavResult* r) {
+    std::wstring full = raw;
+    DWORD attr = GetFileAttributesW(full.c_str());
+    DWORD error = attr == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        wchar_t expanded[MAX_PATH * 4];
+        const DWORD n = ExpandEnvironmentStringsW(full.c_str(), expanded, static_cast<DWORD>(std::size(expanded)));
+        if (n > 0 && n <= std::size(expanded) && full != expanded) {
+            full = expanded;
+            attr = GetFileAttributesW(full.c_str());
+            if (attr == INVALID_FILE_ATTRIBUTES) {
+                error = GetLastError();
+            }
+        }
+    }
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        r->outcome = NavOutcome::NotFound;
+        r->path = raw;
+        r->error = error;
+        return;
+    }
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) {
+        r->outcome = NavOutcome::Folder;
+        r->path = NormalizePath(full);
+        return;
+    }
+    if (fileMode == NavFileMode::Select) {
+        r->outcome = NavOutcome::Folder;
+        r->select = NormalizePath(full);
+        r->path = ParentPath(r->select);
+        return;
+    }
+    const std::wstring target = ShortcutFolderTarget(full);  // vérifie aussi que la cible est un dossier
+    if (!target.empty()) {
+        r->outcome = NavOutcome::Folder;
+        r->path = NormalizePath(target);
+        return;
+    }
+    r->outcome = NavOutcome::OpenFile;
+    r->path = full;
+}
+
+unsigned __stdcall NavThread(void* p) {
+    std::unique_ptr<NavJob> job(static_cast<NavJob*>(p));
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    auto r = std::make_unique<NavResult>();
+    r->tabId = job->tabId;
+    r->navGen = job->navGen;
+    if (job->history) {
+        // Précédent / Suivant : premier dossier de l'historique qui existe encore.
+        for (size_t i = 0; i < job->candidates.size(); ++i) {
+            if (IsDirectory(job->candidates[i])) {
+                r->outcome = NavOutcome::Folder;
+                r->path = job->candidates[i];
+                r->candidate = i;
+                break;
+            }
+        }
+    } else if (!job->candidates.empty()) {
+        ResolveOne(job->candidates[0], job->fileMode, r.get());
+    }
+    if (PostMessageW(job->hwnd, WM_NAV_RESOLVED, 0, reinterpret_cast<LPARAM>(r.get()))) {
+        r.release();
+    }
+    if (SUCCEEDED(co)) {
+        CoUninitialize();
+    }
+    return 0;
+}
+
+// --- Sous-dossiers de l'arborescence en arrière-plan ---------------------------------------------
+
+struct TreeJob {
+    HWND hwnd = nullptr;
+    std::uint64_t nodeId = 0;
+    std::wstring path;
+    bool showHidden = false;
+};
+
+struct TreeResult {
+    std::uint64_t nodeId = 0;
+    std::wstring path;
+    std::vector<std::pair<std::wstring, std::wstring>> dirs;  // nom, chemin (triés)
+};
+
+unsigned __stdcall TreeThread(void* p) {
+    std::unique_ptr<TreeJob> job(static_cast<TreeJob*>(p));
+    auto r = std::make_unique<TreeResult>();
+    r->nodeId = job->nodeId;
+    r->path = job->path;
+    auto entries = EnumerateDirectory(job->path, job->showHidden);
+    std::sort(entries.begin(), entries.end(),
+              [](const FileItem& a, const FileItem& b) { return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0; });
+    for (auto& e : entries) {
+        if (e.isDir) {
+            r->dirs.emplace_back(std::move(e.name), std::move(e.path));
+        }
+    }
+    if (PostMessageW(job->hwnd, WM_TREE_CHILDREN, 0, reinterpret_cast<LPARAM>(r.get()))) {
+        r.release();
+    }
+    return 0;
+}
+
 }  // namespace
 
 // =================================================================================================
@@ -632,21 +763,18 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         InitTree();
         ApplyTheme();
 
-        // Onglets : chemin de la ligne de commande, sinon ceux de la dernière session.
+        // Onglets : chemin de la ligne de commande, sinon ceux de la dernière session. Les chemins
+        // sont vérifiés en arrière-plan : un onglet dont le dossier a disparu (ou un partage réseau
+        // injoignable) est retiré à la réponse, sans bloquer l'ouverture de la fenêtre.
         for (int i = 0; i < 2; ++i) {
             std::vector<std::wstring> paths;
-            std::wstring select;
-            if (i == 0 && !startPath_.empty()) {
-                if (IsDirectory(startPath_)) {
-                    paths.push_back(startPath_);
-                } else if (GetFileAttributesW(startPath_.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                    paths.push_back(ParentPath(NormalizePath(startPath_)));
-                    select = NormalizePath(startPath_);
-                }
+            const bool fromCommandLine = i == 0 && !startPath_.empty();
+            if (fromCommandLine) {
+                paths.push_back(startPath_);  // un fichier : ouvrir son dossier et le sélectionner
                 savedActive_[0] = 0;
             } else {
                 for (const auto& s : savedTabs_[i]) {
-                    if (IsDirectory(s)) {
+                    if (!s.empty()) {
                         paths.push_back(s);
                     }
                 }
@@ -663,7 +791,8 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             panes_[i].active = active;
             for (size_t t = 0; t < paths.size(); ++t) {
-                NavigateTab(i, *panes_[i].tabList[t], paths[t], true, static_cast<int>(t) == active ? select : L"");
+                NavigateTab(*panes_[i].tabList[t], paths[t], true, {},
+                            fromCommandLine ? NavFileMode::Select : NavFileMode::Open);
             }
             ShowTab(i);
         }
@@ -680,6 +809,27 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_SIZE:
         Layout();
+        return 0;
+    case WM_ACTIVATE:
+        // Sans ceci, revenir dans la fenêtre (Alt+Tab, barre des tâches) donnait le focus à la
+        // fenêtre principale : Suppr, Ctrl+C, F2… ne faisaient plus rien avant un clic dans la liste.
+        if (LOWORD(wParam) == WA_INACTIVE) {
+            const HWND f = GetFocus();
+            if (f && IsChild(hwnd_, f)) {
+                lastFocus_ = f;
+            }
+        } else if (!HIWORD(wParam)) {  // pas si la fenêtre est réduite
+            const HWND target = (lastFocus_ && IsWindow(lastFocus_) && IsChild(hwnd_, lastFocus_) &&
+                                 IsWindowVisible(lastFocus_))
+                                    ? lastFocus_
+                                    : ActivePane().list;
+            SetFocus(target);
+        }
+        return 0;
+    case WM_SETFOCUS:
+        if (!panes_[activePane_].tabList.empty()) {
+            SetFocus(ActivePane().list);
+        }
         return 0;
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -844,6 +994,12 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DRIVES_DONE:
         OnDrivesDone(lParam);
         return 0;
+    case WM_NAV_RESOLVED:
+        OnNavResolved(lParam);
+        return 0;
+    case WM_TREE_CHILDREN:
+        OnTreeChildren(lParam);
+        return 0;
     case WM_SHELL_CHANGE: {
         PIDLIST_ABSOLUTE* pidls = nullptr;
         LONG event = 0;
@@ -862,14 +1018,26 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_CLOSE: {
         // Sécurité : quitter tuerait les threads de copie en plein travail (fichiers partiels).
+        if (closePrompt_ || closeWhenIdle_) {
+            return 0;  // question déjà affichée, ou fermeture déjà programmée
+        }
         const int running = fileOps_.Running();
         if (running > 0) {
             const std::wstring text = std::to_wstring(running) +
                                       L" opération(s) sur des fichiers en cours.\n\n"
                                       L"La fenêtre sera fermée automatiquement une fois les opérations terminées.\n"
                                       L"Fermer à la fin des opérations ?";
-            if (MessageBoxW(hwnd_, text.c_str(), L"Native Explorer", MB_ICONQUESTION | MB_YESNO) == IDYES) {
+            closePrompt_ = true;
+            const int answer = MessageBoxW(hwnd_, text.c_str(), L"Native Explorer", MB_ICONQUESTION | MB_YESNO);
+            closePrompt_ = false;
+            if (answer == IDYES) {
                 SaveSettings();
+                // Les opérations ont pu se terminer pendant la question (leur fin est traitée par la
+                // boucle du dialogue) : sans ce test, la fenêtre restait cachée sans jamais se fermer.
+                if (fileOps_.Running() == 0) {
+                    DestroyWindow(hwnd_);
+                    return 0;
+                }
                 closeWhenIdle_ = true;
                 ShowWindow(hwnd_, SW_HIDE);
             }
@@ -1552,7 +1720,11 @@ LRESULT ExplorerWindow::OnTreeNotify(NMHDR* hdr) {
         if (tv->itemOld.hItem == pendingTreeNav_) {
             pendingTreeNav_ = nullptr;
         }
-        delete reinterpret_cast<TreeNode*>(tv->itemOld.lParam);
+        auto* node = reinterpret_cast<TreeNode*>(tv->itemOld.lParam);
+        if (node) {
+            treeItems_.erase(node->id);
+        }
+        delete node;
         return 0;
     }
     default:
@@ -2091,7 +2263,10 @@ void ExplorerWindow::SaveSettings() {
     for (int i = 0; i < 2; ++i) {
         std::vector<std::wstring> paths;
         for (const auto& t : panes_[i].tabList) {
-            paths.push_back(t->path);
+            const std::wstring& path = t->path.empty() ? t->navTarget : t->path;  // onglet encore en vérification
+            if (!path.empty()) {
+                paths.push_back(path);
+            }
         }
         RegWriteMulti(key, i == 0 ? L"Tabs0" : L"Tabs1", paths);
         RegWriteDword(key, i == 0 ? L"Active0" : L"Active1", static_cast<DWORD>(panes_[i].active));
@@ -2135,7 +2310,9 @@ Tab* ExplorerWindow::NewTab(int paneIndex, const std::wstring& path, bool activa
     tab->id = nextTabId_++;
     tab->view = p.tabList.empty() ? defaultView_ : p.Cur().view;
     Tab* raw = tab.get();
-    if (!NavigateTab(paneIndex, *raw, path, true)) {
+    // Le chemin est vérifié en arrière-plan ; l'onglet est retiré à la réponse s'il n'existe pas.
+    NavigateTab(*raw, path, true);
+    if (!raw->navPending) {
         return nullptr;
     }
     const int index = p.tabList.empty() ? 0 : p.active + 1;
@@ -2151,12 +2328,10 @@ Tab* ExplorerWindow::NewTab(int paneIndex, const std::wstring& path, bool activa
         SetActivePane(paneIndex, true);
         if (paneIndex == activePane_) {
             UpdateChrome();
-            SyncTreeToPath(raw->path);
         }
     } else {
         UpdateTabStrip(paneIndex);
     }
-    UpdateWatches();
     return raw;
 }
 
@@ -2245,7 +2420,7 @@ std::wstring ExplorerWindow::TabTitle(const Tab& tab) const {
                (tab.searchRegex ? L"/" : L"");
     }
     if (tab.path.empty()) {
-        return L"…";
+        return tab.navTarget.empty() ? std::wstring(L"…") : FileNameOf(tab.navTarget);
     }
     return FileNameOf(tab.path);
 }
@@ -2308,52 +2483,152 @@ void ExplorerWindow::SetPreviewVisible(bool visible) {
 // =================================================================================================
 
 void ExplorerWindow::Navigate(int paneIndex, const std::wstring& path, bool addHistory, const std::wstring& selectPath) {
-    Pane& p = panes_[paneIndex];
-    Tab& t = p.Cur();
-    if (!NavigateTab(paneIndex, t, path, addHistory, selectPath)) {
-        if (paneIndex == activePane_) {
-            UpdateAddress();
-        }
-        return;
-    }
-    if (paneIndex == activePane_) {
-        UpdateChrome();
-        SyncTreeToPath(t.path);
-    }
-    UpdateWatches();
+    NavigateTab(panes_[paneIndex].Cur(), path, addHistory, selectPath);
 }
 
-bool ExplorerWindow::NavigateTab(int paneIndex, Tab& t, const std::wstring& rawPath, bool addHistory,
-                                 const std::wstring& selectPath) {
+// Lance la vérification du chemin sur un thread : la fenêtre ne change qu'à la réponse
+// (OnNavResolved), si aucune navigation plus récente n'a été demandée entre-temps.
+void ExplorerWindow::NavigateTab(Tab& t, const std::wstring& rawPath, bool addHistory, const std::wstring& selectPath,
+                                 NavFileMode fileMode) {
     std::wstring full = Trim(rawPath);
     if (full.size() >= 2 && full.front() == L'"' && full.back() == L'"') {
         full = full.substr(1, full.size() - 2);  // chemin collé entre guillemets
     }
     if (full.empty()) {
-        return false;
-    }
-    DWORD attr = GetFileAttributesW(full.c_str());
-    if (attr == INVALID_FILE_ATTRIBUTES) {
-        wchar_t expanded[MAX_PATH * 4];
-        const DWORD n = ExpandEnvironmentStringsW(full.c_str(), expanded, static_cast<DWORD>(std::size(expanded)));
-        if (n > 0 && n <= std::size(expanded)) {
-            full = expanded;
-            attr = GetFileAttributesW(full.c_str());
+        if (&t == &ActiveTab()) {
+            UpdateAddress();
         }
+        return;
     }
-    if (attr == INVALID_FILE_ATTRIBUTES) {
+    StartNavJob(t, {full}, false, addHistory, selectPath, fileMode);
+}
+
+void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, bool history, bool addHistory,
+                                 const std::wstring& selectPath, NavFileMode fileMode) {
+    // Une nouvelle demande rend la précédente caduque (son résultat sera ignoré).
+    t.navGen = nextNavGen_++;
+    t.navPending = true;
+    t.navHistory = history;
+    t.navTarget = candidates.empty() ? std::wstring() : candidates.front();
+    t.navBack = false;
+    t.navAddHistory = addHistory;
+    t.navSelect = selectPath;
+    t.navHistoryIndices.clear();
+    auto* job = new NavJob();
+    job->hwnd = hwnd_;
+    job->tabId = t.id;
+    job->navGen = t.navGen;
+    job->candidates = std::move(candidates);
+    job->history = history;
+    job->fileMode = fileMode;
+    if (!StartThread(NavThread, job)) {
+        delete job;
+        t.navPending = false;
         MessageBeep(MB_ICONWARNING);
-        return false;
+        return;
     }
-    if ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        const std::wstring target = ShortcutFolderTarget(full);
-        if (!target.empty()) {
-            return NavigateTab(paneIndex, t, target, addHistory, {});
+    int paneIndex = 0;
+    Tab* found = nullptr;
+    if (FindTab(t.id, &paneIndex, &found) && paneIndex == activePane_ && IsDisplayed(paneIndex, t)) {
+        UpdateStatus();  // « Ouverture de … » tant que le chemin n'est pas vérifié
+    }
+}
+
+void ExplorerWindow::OnNavResolved(LPARAM lParam) {
+    std::unique_ptr<NavResult> r(reinterpret_cast<NavResult*>(lParam));
+    if (!r) {
+        return;
+    }
+    int paneIndex = 0;
+    Tab* t = nullptr;
+    if (!FindTab(r->tabId, &paneIndex, &t) || t->navGen != r->navGen || !t->navPending) {
+        return;  // onglet fermé ou navigation plus récente demandée entre-temps
+    }
+    t->navPending = false;
+    const bool history = t->navHistory;
+    t->navHistory = false;
+    const std::vector<size_t> historyIndices = std::move(t->navHistoryIndices);
+    t->navHistoryIndices.clear();
+    const std::uint64_t tabId = t->id;
+
+    switch (r->outcome) {
+    case NavOutcome::Folder: {
+        std::wstring select = r->select.empty() ? t->navSelect : r->select;
+        if (history) {
+            if (r->candidate >= historyIndices.size() || historyIndices[r->candidate] >= t->history.size()) {
+                return;
+            }
+            t->historyIndex = historyIndices[r->candidate];
+            if (t->navBack && IsSameOrInside(r->path, t->path)) {
+                select = t->path;  // revenir au parent : sélectionner le dossier d'où l'on vient
+            }
         }
-        OpenPath(full, false);
-        return false;
+        CommitNavigation(paneIndex, *t, r->path, t->navAddHistory, select);
+        if (FindTab(tabId, &paneIndex, &t) && paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
+            UpdateChrome();
+            SyncTreeToPath(t->path);
+        }
+        UpdateWatches();
+        return;
     }
-    full = NormalizePath(full);
+    case NavOutcome::OpenFile:
+        OpenPath(r->path, false);
+        if (t->path.empty()) {
+            NavigationFailed(paneIndex, *t, r->path, 0);  // nouvel onglet demandé sur un fichier : on le retire
+        } else if (paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
+            UpdateAddress();
+            UpdateStatus();
+        }
+        return;
+    case NavOutcome::NotFound:
+    default:
+        MessageBeep(MB_ICONWARNING);
+        NavigationFailed(paneIndex, *t, history ? std::wstring() : r->path, r->error);
+        return;
+    }
+}
+
+// Échec de la vérification : message, et retrait d'un onglet qui n'a jamais affiché de dossier
+// (onglet restauré dont le dossier a disparu, nouvel onglet sur un chemin invalide).
+void ExplorerWindow::NavigationFailed(int paneIndex, Tab& t, const std::wstring& path, DWORD error) {
+    const bool current = paneIndex == activePane_ && &t == &panes_[paneIndex].Cur();
+    if (!path.empty() && error != 0) {
+        const bool driveRoot = path.size() <= 3 && path.size() >= 2 && path[1] == L':';
+        if (error == ERROR_NOT_READY || (driveRoot && error != ERROR_ACCESS_DENIED)) {
+            FlashStatus(L"Lecteur " + path.substr(0, 2) + L" non prêt (aucun support inséré ?)");
+        } else {
+            FlashStatus(L"Introuvable : " + path + L" — " + ErrorText(error));
+        }
+    }
+    if (t.path.empty()) {
+        Pane& p = panes_[paneIndex];
+        int index = -1;
+        for (size_t i = 0; i < p.tabList.size(); ++i) {
+            if (p.tabList[i].get() == &t) {
+                index = static_cast<int>(i);
+            }
+        }
+        if (p.tabList.size() > 1 && index >= 0) {
+            CloseTab(paneIndex, index);
+            return;
+        }
+        // Seul onglet du volet : se replier sur le dossier personnel (une seule fois).
+        const std::wstring profile = KnownFolder(FOLDERID_Profile);
+        if (!profile.empty() && !EqualsPath(path, profile)) {
+            NavigateTab(t, profile, true);
+        }
+        return;
+    }
+    UpdateTabStrip(paneIndex);  // remet aussi la liste des lecteurs sur le lecteur courant
+    if (current) {
+        UpdateAddress();
+        UpdateStatus();
+    }
+}
+
+void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring& resolved, bool addHistory,
+                                      const std::wstring& selectPath) {
+    const std::wstring full = resolved;
 
     CancelSearch(t);
     if (!EqualsPath(t.path, full)) {
@@ -2399,33 +2674,49 @@ bool ExplorerWindow::NavigateTab(int paneIndex, Tab& t, const std::wstring& rawP
     }
     BeginEnum(paneIndex, t);
     UpdateTabStrip(paneIndex);
-    return true;
 }
 
+// Précédent / Suivant : les entrées dont le dossier a disparu sont sautées. La vérification se fait
+// sur le thread de résolution ; deux appuis rapides reculent bien de deux crans.
 void ExplorerWindow::GoBack() {
     Tab& t = ActiveTab();
-    while (t.historyIndex > 0 && !t.history.empty()) {
-        --t.historyIndex;
-        // Ignore les dossiers supprimés depuis (sinon l'index d'historique se désynchronisait).
-        if (IsDirectory(t.history[t.historyIndex])) {
-            const std::wstring from = t.path;
-            Navigate(activePane_, t.history[t.historyIndex], false, IsSameOrInside(t.history[t.historyIndex], from) ? from : L"");
-            return;
-        }
+    const size_t base = (t.navPending && t.navHistory) ? t.navHistoryFirst : t.historyIndex;
+    if (base == 0 || t.history.empty() || base > t.history.size()) {
+        MessageBeep(MB_OK);
+        return;
     }
-    MessageBeep(MB_OK);
+    std::vector<std::wstring> candidates;
+    std::vector<size_t> indices;
+    for (size_t i = base; i-- > 0;) {
+        candidates.push_back(t.history[i]);
+        indices.push_back(i);
+    }
+    StartNavJob(t, std::move(candidates), true, false, {}, NavFileMode::Open);
+    if (t.navPending) {
+        t.navHistoryFirst = indices.front();
+        t.navHistoryIndices = std::move(indices);
+        t.navBack = true;
+    }
 }
 
 void ExplorerWindow::GoForward() {
     Tab& t = ActiveTab();
-    while (!t.history.empty() && t.historyIndex + 1 < t.history.size()) {
-        ++t.historyIndex;
-        if (IsDirectory(t.history[t.historyIndex])) {
-            Navigate(activePane_, t.history[t.historyIndex], false);
-            return;
-        }
+    const size_t base = (t.navPending && t.navHistory) ? t.navHistoryFirst : t.historyIndex;
+    if (t.history.empty() || base + 1 >= t.history.size()) {
+        MessageBeep(MB_OK);
+        return;
     }
-    MessageBeep(MB_OK);
+    std::vector<std::wstring> candidates;
+    std::vector<size_t> indices;
+    for (size_t i = base + 1; i < t.history.size(); ++i) {
+        candidates.push_back(t.history[i]);
+        indices.push_back(i);
+    }
+    StartNavJob(t, std::move(candidates), true, false, {}, NavFileMode::Open);
+    if (t.navPending) {
+        t.navHistoryFirst = indices.front();
+        t.navHistoryIndices = std::move(indices);
+    }
 }
 
 void ExplorerWindow::GoUp() {
@@ -2514,7 +2805,9 @@ void ExplorerWindow::UpdateChrome() {
     UpdateAddress();
     UpdateNavButtons();
     SetSearchBoxText(t.filter);
-    const std::wstring title = (t.searchMode ? L"Recherche : " + t.searchQuery : FileNameOf(t.path)) + L" - Native Explorer";
+    const std::wstring title =
+        (t.searchMode ? L"Recherche : " + t.searchQuery : FileNameOf(t.path.empty() ? t.navTarget : t.path)) +
+        L" - Native Explorer";
     SetWindowTextW(hwnd_, title.c_str());
     panes_[0].tabs.SetPaneActive(activePane_ == 0);
     panes_[1].tabs.SetPaneActive(activePane_ == 1);
@@ -2523,7 +2816,8 @@ void ExplorerWindow::UpdateChrome() {
 }
 
 void ExplorerWindow::UpdateAddress() {
-    SetWindowTextW(address_, ActiveTab().path.c_str());
+    const Tab& t = ActiveTab();
+    SetWindowTextW(address_, (t.path.empty() ? t.navTarget : t.path).c_str());
 }
 
 void ExplorerWindow::UpdateNavButtons() {
@@ -2695,7 +2989,7 @@ void ExplorerWindow::ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState*
         tab.filterError = matcher.Error();
     }
     for (const auto& item : tab.allItems) {
-        if (filtering && !matcher.Match(item.name.c_str())) {
+        if (filtering && !matcher.Match(item.name.c_str(), item.isDir)) {
             continue;
         }
         tab.viewItems.push_back(item);
@@ -2896,7 +3190,9 @@ void ExplorerWindow::UpdateStatus() {
     std::wstring left;
     std::wstring right;
     wchar_t buf[512];
-    if (t.loading && t.allItems.empty()) {
+    if (t.navPending && !t.navTarget.empty()) {
+        left = L"Ouverture de " + t.navTarget + L"…";
+    } else if (t.navPending || (t.loading && t.allItems.empty())) {
         left = L"Chargement…";
     } else if (t.error && !t.searchMode) {
         left = ErrorText(t.error);
@@ -3376,6 +3672,7 @@ void ExplorerWindow::InitTree() {
 HTREEITEM ExplorerWindow::AddTreeItem(HTREEITEM parent, const std::wstring& title, const std::wstring& path,
                                       bool hasChildren, int kind, int icon, HTREEITEM insertAfter) {
     auto* node = new TreeNode();
+    node->id = nextTreeNodeId_++;
     node->path = path;
     node->kind = kind;
     TVINSERTSTRUCTW ins{};
@@ -3390,6 +3687,8 @@ HTREEITEM ExplorerWindow::AddTreeItem(HTREEITEM parent, const std::wstring& titl
     HTREEITEM item = TreeView_InsertItem(tree_, &ins);
     if (!item) {
         delete node;
+    } else {
+        treeItems_[node->id] = item;
     }
     return item;
 }
@@ -3427,16 +3726,22 @@ void ExplorerWindow::PopulateTreeChildren(HTREEITEM item) {
         if (added == 0) {
             return;  // liste pas encore reçue : garder le bouton d'expansion
         }
-    } else {
-        auto entries = EnumerateDirectory(node->path, showHidden_);
-        std::sort(entries.begin(), entries.end(),
-                  [](const FileItem& a, const FileItem& b) { return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0; });
-        for (const auto& e : entries) {
-            if (e.isDir) {
-                AddTreeItem(item, e.name, e.path, true, kTreeFolder, folderIcon);
-                ++added;
-            }
+    } else if (node->kind == kTreeFolder) {
+        // Sous-dossiers énumérés en arrière-plan (lecteur réseau lent, disque en veille…) :
+        // « Chargement… » en attendant, remplacé dans OnTreeChildren.
+        auto* job = new TreeJob();
+        job->hwnd = hwnd_;
+        job->nodeId = node->id;
+        job->path = node->path;
+        job->showHidden = showHidden_;
+        if (!StartThread(TreeThread, job)) {
+            delete job;
+            node->populated = false;
+            return;
         }
+        node->loading = true;
+        AddTreeItem(item, L"Chargement…", L"", false, kTreeLoading, folderIcon);
+        return;
     }
     if (added == 0) {
         // Plus de bouton d'expansion sur un dossier sans sous-dossier.
@@ -3445,6 +3750,54 @@ void ExplorerWindow::PopulateTreeChildren(HTREEITEM item) {
         tv.hItem = item;
         tv.cChildren = 0;
         TreeView_SetItem(tree_, &tv);
+    }
+}
+
+void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
+    std::unique_ptr<TreeResult> r(reinterpret_cast<TreeResult*>(lParam));
+    if (!r) {
+        return;
+    }
+    const auto found = treeItems_.find(r->nodeId);
+    if (found == treeItems_.end()) {
+        return;  // nœud supprimé entre-temps (lecteur retiré…)
+    }
+    const HTREEITEM item = found->second;
+    TreeNode* node = NodeOf(tree_, item);
+    if (!node || node->id != r->nodeId || !node->loading) {
+        return;
+    }
+    node->loading = false;
+    static const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
+    ignoreTreeSel_ = true;  // retirer « Chargement… » ne doit pas déclencher de navigation
+    SendMessageW(tree_, WM_SETREDRAW, FALSE, 0);
+    std::vector<HTREEITEM> placeholders;
+    for (HTREEITEM c = TreeView_GetChild(tree_, item); c; c = TreeView_GetNextSibling(tree_, c)) {
+        const TreeNode* n = NodeOf(tree_, c);
+        if (n && n->kind == kTreeLoading) {
+            placeholders.push_back(c);
+        }
+    }
+    for (const auto& [name, path] : r->dirs) {
+        AddTreeItem(item, name, path, true, kTreeFolder, folderIcon);
+    }
+    for (HTREEITEM c : placeholders) {
+        TreeView_DeleteItem(tree_, c);
+    }
+    if (r->dirs.empty()) {
+        // Plus de bouton d'expansion sur un dossier sans sous-dossier.
+        TVITEMW tv{};
+        tv.mask = TVIF_CHILDREN | TVIF_HANDLE;
+        tv.hItem = item;
+        tv.cChildren = 0;
+        TreeView_SetItem(tree_, &tv);
+    }
+    SendMessageW(tree_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(tree_, nullptr, TRUE);
+    ignoreTreeSel_ = false;
+    if (!treeSyncTarget_.empty()) {
+        const std::wstring target = treeSyncTarget_;
+        SyncTreeToPath(target);  // poursuit la descente vers le dossier courant
     }
 }
 
@@ -3465,22 +3818,32 @@ std::wstring ExplorerWindow::TreeItemPath(HTREEITEM item) const {
     return n ? n->path : std::wstring();
 }
 
+// Sélectionne le dossier courant dans l'arbre en dépliant ses parents. Les niveaux pas encore
+// chargés le sont en arrière-plan : la descente reprend à chaque réponse (OnTreeChildren).
 void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
     if (!treeVisible_) {
+        treeSyncTarget_.clear();
         return;  // synchronisé quand l'arbre est réaffiché (évite d'énumérer pour rien)
     }
+    treeSyncTarget_ = path;
     ignoreTreeSel_ = true;
     HTREEITEM fav = TreeView_GetRoot(tree_);
     HTREEITEM pc = fav ? TreeView_GetNextSibling(tree_, fav) : nullptr;
     HTREEITEM cur = nullptr;
+    bool waiting = false;
     if (pc && path.size() >= 3 && path[1] == L':') {
-        TreeView_Expand(tree_, pc, TVE_EXPAND);
         PopulateTreeChildren(pc);
+        TreeView_Expand(tree_, pc, TVE_EXPAND);
         cur = FindChildByPath(pc, path.substr(0, 3));
         size_t start = 3;
         while (cur && start < path.size()) {
-            TreeView_Expand(tree_, cur, TVE_EXPAND);
             PopulateTreeChildren(cur);
+            TreeView_Expand(tree_, cur, TVE_EXPAND);
+            const TreeNode* n = NodeOf(tree_, cur);
+            if (n && n->loading) {
+                waiting = true;  // reprise dans OnTreeChildren
+                break;
+            }
             size_t next = path.find(L'\\', start);
             if (next == std::wstring::npos) {
                 next = path.size();
@@ -3489,11 +3852,16 @@ void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
             start = next + 1;
         }
     }
-    if (cur) {
-        TreeView_SelectItem(tree_, cur);
-        TreeView_EnsureVisible(tree_, cur);
+    if (waiting) {
+        TreeView_SelectItem(tree_, nullptr);  // pas de sélection obsolète pendant le chargement
     } else {
-        TreeView_SelectItem(tree_, nullptr);  // pas de sélection obsolète dans l'arbre
+        treeSyncTarget_.clear();
+        if (cur) {
+            TreeView_SelectItem(tree_, cur);
+            TreeView_EnsureVisible(tree_, cur);
+        } else {
+            TreeView_SelectItem(tree_, nullptr);  // pas de sélection obsolète dans l'arbre
+        }
     }
     ignoreTreeSel_ = false;
 }
@@ -3516,13 +3884,12 @@ void ExplorerWindow::OpenSelection() {
         const FileItem it = t.viewItems[static_cast<size_t>(idx[0])];
         if (it.isDir) {
             Navigate(activePane_, it.path, true);
+        } else if (_wcsicmp(PathFindExtensionW(it.path.c_str()), L".lnk") == 0) {
+            // Raccourci : sa cible (éventuellement réseau) est vérifiée en arrière-plan ; un dossier
+            // s'ouvre ici, tout autre raccourci est lancé normalement.
+            Navigate(activePane_, it.path, true);
         } else {
-            const std::wstring target = ShortcutFolderTarget(it.path);
-            if (!target.empty()) {
-                Navigate(activePane_, target, true);
-            } else {
-                OpenPath(it.path, false);
-            }
+            OpenPath(it.path, false);
         }
         return;
     }
@@ -4087,17 +4454,9 @@ void ExplorerWindow::NavigateToDrive(int paneIndex, int comboIndex) {
         return;
     }
     SetActivePane(paneIndex, false);
-    const int di = DriveIndexByRoot(drives_, root);
-    const UINT type = di >= 0 ? drives_[static_cast<size_t>(di)].type : GetDriveTypeW(root.c_str());
-    // Lecteur réseau : pas de test préalable (un serveur injoignable bloquerait la fenêtre).
-    if (type != DRIVE_REMOTE && GetFileAttributesW(root.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        MessageBeep(MB_ICONWARNING);
-        FlashStatus(L"Lecteur " + root.substr(0, 2) + L" non prêt (aucun support inséré ?)");
-        UpdateDriveCombo(paneIndex);
-        return;
-    }
+    // Vérifié en arrière-plan : « lecteur non prêt » (lecteur vide) est signalé dans la barre
+    // d'état et la liste revient sur le lecteur courant (NavigationFailed).
     Navigate(paneIndex, root, true);
-    UpdateDriveCombo(paneIndex);
 }
 
 void ExplorerWindow::OpenDriveList(int paneIndex) {
@@ -4363,6 +4722,10 @@ void ExplorerWindow::ShowHelp(int id) {
             L"*.pdf\t\tnoms se terminant par .pdf\n"
             L"photo??.jpg\t? = un caractère quelconque\n"
             L"*.jpg;*.png\tplusieurs motifs séparés par « ; »\n\n"
+            L"TYPE D'ÉLÉMENT (préfixe, dans les deux modes)\n"
+            L"file:rapport\tfichiers seulement (aussi « fichier: »)\n"
+            L"dir:photo*\tdossiers seulement (aussi « dossier: »)\n"
+            L"dir:\t\ttous les dossiers\n\n"
             L"MODE REGEX (bouton « .* » ou Ctrl+Maj+R)\n"
             L"Expressions régulières ECMAScript, sans distinction de casse, cherchées dans le nom :\n"
             L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"

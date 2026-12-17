@@ -564,15 +564,41 @@ void ComputeDirSize(const std::wstring& root, const std::atomic<bool>& cancel, s
 
 struct NameMatcher::Impl {
     bool regex = false;
+    bool noPattern = false;  // préfixe de type seul (« dir: ») : tout élément du bon type
     std::vector<std::wstring> patterns;
     std::wregex re;
 };
 
 NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::make_unique<Impl>()) {
     impl_->regex = regex;
-    const std::wstring q = query.substr(0, 200);
+    std::wstring q = query.substr(0, 200);
+    // Préfixe de type : « file: » / « fichier: » = fichiers seulement, « dir: » / « dossier: » =
+    // dossiers seulement (insensible à la casse, espaces autorisés après les deux-points).
+    const size_t lead = q.find_first_not_of(L' ');
+    if (lead != std::wstring::npos) {
+        struct Prefix {
+            const wchar_t* text;
+            Kind kind;
+        };
+        static const Prefix prefixes[] = {{L"file:", Kind::Files},
+                                          {L"fichier:", Kind::Files},
+                                          {L"dir:", Kind::Dirs},
+                                          {L"dossier:", Kind::Dirs}};
+        for (const auto& p : prefixes) {
+            const size_t len = wcslen(p.text);
+            if (q.size() - lead >= len && _wcsnicmp(q.c_str() + lead, p.text, len) == 0) {
+                kind_ = p.kind;
+                q = q.substr(lead + len);
+                const size_t b = q.find_first_not_of(L' ');
+                q = b == std::wstring::npos ? std::wstring() : q.substr(b);
+                break;
+            }
+        }
+    }
     empty_ = q.empty();
     if (empty_) {
+        empty_ = kind_ == Kind::Any;  // « dir: » seul = tous les dossiers (le filtre de type reste actif)
+        impl_->noPattern = true;
         return;
     }
     if (regex) {
@@ -603,17 +629,24 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
         }
         start = end + 1;
     }
-    empty_ = impl_->patterns.empty();
+    impl_->noPattern = impl_->patterns.empty();  // « file: ; » : que des séparateurs
+    empty_ = impl_->noPattern && kind_ == Kind::Any;
 }
 
 NameMatcher::~NameMatcher() = default;
 
-bool NameMatcher::Match(const wchar_t* name) const {
+bool NameMatcher::Match(const wchar_t* name, bool isDir) const {
     if (empty_) {
         return true;
     }
     if (!error_.empty()) {
         return false;
+    }
+    if ((kind_ == Kind::Files && isDir) || (kind_ == Kind::Dirs && !isDir)) {
+        return false;
+    }
+    if (impl_->noPattern) {
+        return true;
     }
     if (impl_->regex) {
         try {
@@ -702,7 +735,7 @@ void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showH
             const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             const bool reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             const std::wstring full = JoinPath(dir, fd.cFileName);
-            if (matcher.Match(fd.cFileName)) {
+            if (matcher.Match(fd.cFileName, isDir)) {
                 FileItem item;
                 item.name = fd.cFileName;
                 item.path = full;
