@@ -2,36 +2,40 @@
 
 #include "Common.h"
 
-// Opérations sur les fichiers (copie, déplacement, suppression, annulation) exécutées sur un
-// thread de travail : la fenêtre reste utilisable pendant l'opération. Le dialogue de progression
-// standard de Windows (pause, annulation, conflits de noms) est conservé.
+// File operations (copy, move, delete, undo) run on a worker thread: the window stays
+// usable during the operation. The standard Windows progress dialog (pause, cancel, name
+// conflicts) is kept.
 //
-// Sécurité : aucune opération ne s'exécute avec FOF_NOCONFIRMATION ; les conflits sont toujours
-// soumis à l'utilisateur. Une opération en cours n'est jamais interrompue par la fermeture de
-// l'application (voir ExplorerWindow : WM_CLOSE / WM_QUERYENDSESSION).
+// Safety: no operation runs with FOF_NOCONFIRMATION; conflicts are always presented to the
+// user. A running operation is never interrupted by closing the
+// application (see ExplorerWindow: WM_CLOSE / WM_QUERYENDSESSION).
 
 enum class FileOpKind {
     Copy,      // sources -> destDir
     Move,      // sources -> destDir
-    Recycle,   // sources -> Corbeille
-    Delete,    // sources supprimées définitivement (confirmation du Shell)
-    MoveBack,  // items : src -> destDir/newName (annulation d'un déplacement ou d'un renommage)
-    Restore,   // items : élément de la Corbeille (pidl) -> destDir/newName (annulation d'une mise à la corbeille)
+    Recycle,   // sources -> Recycle Bin
+    Delete,    // sources permanently deleted (Shell confirmation)
+    MoveBack,  // items: src -> destDir/newName (undo of a move or rename)
+    Restore,   // items: Recycle Bin item (pidl) -> destDir/newName (undo of a move to the Recycle Bin)
 };
 
 struct FileOpItem {
-    std::wstring src;          // chemin de l'élément (MoveBack)
-    std::wstring destDir;      // dossier d'origine à restaurer
-    std::wstring newName;      // nom d'origine
-    std::vector<BYTE> pidl;    // IDList absolue de l'élément dans la Corbeille (Restore)
+    std::wstring src;          // path of the item (MoveBack)
+    std::wstring destDir;      // original folder to restore to
+    std::wstring newName;      // original name
+    std::vector<BYTE> pidl;    // absolute IDList of the item in the Recycle Bin (Restore)
 };
 
 enum class UndoType { None, RecycleCreated, MoveBack, Restore };
 
+// What the undo entry describes; the menu text is built from it in the current GUI language.
+enum class UndoLabel { Copy, Move, Delete, Rename };
+
 struct UndoRecord {
     UndoType type = UndoType::None;
-    std::vector<FileOpItem> items;  // RecycleCreated : items[i].src = élément créé par la copie
-    std::wstring label;             // "la copie de 3 élément(s)"…
+    std::vector<FileOpItem> items;  // RecycleCreated: items[i].src = item created by the copy
+    UndoLabel label = UndoLabel::Copy;
+    std::wstring labelName;         // Rename: the original name
 };
 
 struct FileOpRequest {
@@ -39,7 +43,7 @@ struct FileOpRequest {
     std::vector<std::wstring> sources;
     std::wstring destDir;
     std::vector<FileOpItem> items;
-    DWORD clipboardSeq = 0;  // couper/coller : vider le presse-papiers seulement s'il n'a pas changé
+    DWORD clipboardSeq = 0;  // cut/paste: empty the clipboard only if it has not changed
     bool isUndo = false;
 };
 
@@ -50,20 +54,20 @@ struct FileOpResult {
     bool aborted = false;
     bool nothingToDo = false;
     UndoRecord undo;
-    std::vector<std::wstring> removed;   // éléments qui ont quitté leur emplacement (déplacés/supprimés)
-    std::vector<std::wstring> affected;  // dossiers dont le contenu a changé
+    std::vector<std::wstring> removed;   // items that left their location (moved/deleted)
+    std::vector<std::wstring> affected;  // folders whose contents changed
 };
 
-// Retire les sources sans effet (déplacer vers son propre dossier, dossier dans lui-même).
+// Removes sources that would have no effect (moving into their own folder, a folder into itself).
 std::vector<std::wstring> FilterSources(FileOpKind kind, const std::vector<std::wstring>& sources,
                                         const std::wstring& destDir);
 
 class FileOpManager {
 public:
-    // Démarre l'opération sur un thread de travail. Le résultat (FileOpResult*) est posté à
-    // notify avec WM_FILEOP_DONE ; le destinataire en devient propriétaire.
+    // Starts the operation on a worker thread. The result (FileOpResult*) is posted to
+    // notify with WM_FILEOP_DONE; the receiver takes ownership of it.
     bool Start(HWND notify, FileOpRequest request);
-    // À appeler par le thread UI à la réception de WM_FILEOP_DONE.
+    // To be called by the UI thread when it receives WM_FILEOP_DONE.
     void Finished() {
         if (running_ > 0) {
             --running_;

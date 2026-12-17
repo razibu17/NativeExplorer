@@ -101,6 +101,7 @@
     <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\Thumbnails.cpp" />
     <ClCompile Include="src\FileOps.cpp" />
+    <ClCompile Include="src\Lang.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Common.h" />
@@ -112,6 +113,8 @@
     <ClInclude Include="src\Theme.h" />
     <ClInclude Include="src\Thumbnails.h" />
     <ClInclude Include="src\FileOps.h" />
+    <ClInclude Include="src\Lang.h" />
+    <None Include="src\Strings.inc" />
     <ClInclude Include="src\resource.h" />
   </ItemGroup>
   <ItemGroup>

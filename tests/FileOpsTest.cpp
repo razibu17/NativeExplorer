@@ -1,7 +1,8 @@
-// Banc d'essai : exécute FileOpManager / NameMatcher / ComputeDirSize sur de vrais fichiers.
-// Usage : FileOpsTest.exe <dossier de travail vide> [dossier sur un autre volume]
-// Construit et lancé par tests/run-tests.ps1 (compilé avec FILEOPS_TEST : pas de confirmation de corbeille).
+// Test bench: runs FileOpManager / NameMatcher / ComputeDirSize against real files.
+// Usage: FileOpsTest.exe <empty work folder> [folder on another volume]
+// Built and run by tests/run-tests.ps1 (compiled with FILEOPS_TEST: no Recycle Bin confirmation).
 #include "FileOps.h"
+#include "Lang.h"
 #include "ShellOps.h"
 
 #include <bcrypt.h>
@@ -59,7 +60,7 @@ void WriteRandom(const std::wstring& path, size_t bytes, unsigned seed) {
     CloseHandle(f);
 }
 
-// Hachages de tous les fichiers sous root, par chemin relatif.
+// Hashes of all files under root, by relative path.
 std::map<std::wstring, std::wstring> TreeHashes(const std::wstring& root, const std::wstring& rel = L"") {
     std::map<std::wstring, std::wstring> m;
     WIN32_FIND_DATAW fd;
@@ -109,10 +110,10 @@ std::vector<std::wstring> Children(const std::wstring& dir) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    setlocale(LC_ALL, ".UTF8");  // accents lisibles dans la console
+    setlocale(LC_ALL, ".UTF8");  // readable non-ASCII characters in the console
     SetConsoleOutputCP(CP_UTF8);
     if (argc < 2) {
-        wprintf(L"Usage : FileOpsTest.exe <dossier de travail vide> [dossier sur un autre volume]\n");
+        wprintf(L"Usage: FileOpsTest.exe <empty work folder> [folder on another volume]\n");
         return 2;
     }
     OleInitialize(nullptr);
@@ -127,65 +128,100 @@ int wmain(int argc, wchar_t** argv) {
     WriteRandom(JoinPath(src, L"sub\\deep\\b.dat"), 77777, 4);
     const auto original = TreeHashes(src);
 
+    wprintf(L"[String table]\n");
+    {
+        // printf conversion specifiers of a format string, in order ("%%" excluded).
+        auto specs = [](const wchar_t* s) {
+            std::wstring out;
+            for (; *s; ++s) {
+                if (*s != L'%') continue;
+                if (s[1] == L'%') { ++s; continue; }
+                do { out += *++s; } while (*s && !wcschr(L"diuxXcsfgeEpnS", *s));
+                out += L'|';
+            }
+            return out;
+        };
+        int emptyCount = 0, mismatch = 0;
+        for (int i = 0; i < static_cast<int>(S::Count); ++i) {
+            SetLanguage(Lang::En);
+            const std::wstring en = T(static_cast<S>(i));
+            SetLanguage(Lang::Fr);
+            const std::wstring fr = T(static_cast<S>(i));
+            if (en.empty() || fr.empty()) ++emptyCount;
+            if (specs(en.c_str()) != specs(fr.c_str())) {
+                ++mismatch;
+                wprintf(L"    specifiers differ in entry %d: %s\n", i, en.c_str());
+            }
+        }
+        CHECK(emptyCount == 0, L"every entry has an English and a French text");
+        CHECK(mismatch == 0, L"same printf specifiers in both languages");
+        SetLanguage(Lang::Fr);
+        CHECK(FormatSize(3482) == L"3,4 Ko" && Fmt(S::OpsRunningManyFmt, 2) == L"2 opérations en cours", L"French formatting");
+        SetLanguage(Lang::En);
+        CHECK(FormatSize(3482) == L"3.4 KB" && FormatSize(12) == L"12 bytes", L"English formatting");
+    }
+
     wprintf(L"[NameMatcher]\n");
     {
         NameMatcher w(L"*.jpg;*.png", false);
-        CHECK(w.Match(L"a.JPG") && w.Match(L"b.png") && !w.Match(L"c.gif"), L"jokers + liste ';' (insensible casse)");
-        NameMatcher c(L"rapport", false);
-        CHECK(c.Match(L"Mon RAPPORT final.docx") && !c.Match(L"x.txt"), L"sous-chaîne implicite");
+        CHECK(w.Match(L"a.JPG") && w.Match(L"b.png") && !w.Match(L"c.gif"), L"wildcards + ';' list (case-insensitive)");
+        NameMatcher c(L"report", false);
+        CHECK(c.Match(L"My REPORT final.docx") && !c.Match(L"x.txt"), L"implicit substring");
         NameMatcher r(L"^IMG_\\d{4}\\.jpe?g$", true);
-        CHECK(r.Valid() && r.Match(L"img_0001.jpeg") && !r.Match(L"IMG_01.jpg"), L"regex ancrée, insensible à la casse");
+        CHECK(r.Valid() && r.Match(L"img_0001.jpeg") && !r.Match(L"IMG_01.jpg"), L"anchored regex, case-insensitive");
         NameMatcher n(L"^(?!.*\\.tmp$)", true);
-        CHECK(n.Match(L"a.txt") && !n.Match(L"b.tmp"), L"regex lookahead négatif");
+        CHECK(n.Match(L"a.txt") && !n.Match(L"b.tmp"), L"negative lookahead regex");
         NameMatcher bad(L"(abc", true);
-        CHECK(!bad.Valid() && !bad.Match(L"abc"), L"regex invalide signalée, ne correspond à rien");
+        CHECK(!bad.Valid() && !bad.Match(L"abc"), L"invalid regex reported, matches nothing");
         NameMatcher e(L"", true);
-        CHECK(e.Empty() && e.Match(L"x"), L"requête vide = tout");
-        NameMatcher f(L"file:rapport", false);
-        CHECK(f.Match(L"rapport.pdf", false) && !f.Match(L"rapports", true), L"file: = fichiers seulement");
+        CHECK(e.Empty() && e.Match(L"x"), L"empty query = everything");
+        NameMatcher f(L"file:report", false);
+        CHECK(f.Match(L"report.pdf", false) && !f.Match(L"reports", true), L"file: = files only");
         NameMatcher d(L"DIR: photo*", false);
-        CHECK(d.Match(L"Photos 2026", true) && !d.Match(L"photo.jpg", false), L"dir: = dossiers seulement (casse, espace)");
+        CHECK(d.Match(L"Photos 2026", true) && !d.Match(L"photo.jpg", false), L"dir: = folders only (case, space)");
         NameMatcher dAll(L"dossier:", false);
-        CHECK(!dAll.Empty() && dAll.Match(L"x", true) && !dAll.Match(L"y.txt", false), L"dossier: seul = tous les dossiers");
+        CHECK(!dAll.Empty() && dAll.Match(L"x", true) && !dAll.Match(L"y.txt", false), L"French alias dossier: alone = all folders");
         NameMatcher fr(L"fichier:\\.(mp4|mkv)$", true);
-        CHECK(fr.Valid() && fr.Match(L"film.MKV", false) && !fr.Match(L"film.mkv", true), L"fichier: + regex");
+        CHECK(fr.Valid() && fr.Match(L"film.MKV", false) && !fr.Match(L"film.mkv", true), L"French alias fichier: + regex");
         NameMatcher fl(L"file:*.jpg;*.png", false);
-        CHECK(fl.Match(L"a.png", false) && !fl.Match(L"a.png", true) && !fl.Match(L"a.gif", false), L"file: + liste ';'");
+        CHECK(fl.Match(L"a.png", false) && !fl.Match(L"a.png", true) && !fl.Match(L"a.gif", false), L"file: + ';' list");
 
         const std::uint64_t MB = 1024ull * 1024;
         NameMatcher x1(L"ext:pdf", false);
         CHECK(!x1.Empty() && x1.Match(L"Rapport.PDF", false) && !x1.Match(L"a.pdf.txt", false) && !x1.Match(L"pdf", false) &&
-                  !x1.Match(L"dossier.pdf", true), L"ext: (casse, extension finale, fichiers seulement)");
+                  !x1.Match(L"folder.pdf", true), L"ext: (case, last extension, files only)");
         NameMatcher x2(L"ext:.jpg,*.png;heic", false);
         CHECK(x2.Match(L"a.jpg", false) && x2.Match(L"b.PNG", false) && x2.Match(L"c.heic", false) && !x2.Match(L"d.gif", false),
-              L"ext: liste avec , ; . et *.");
-        NameMatcher x3(L"mon rapport ext:docx", false);
-        CHECK(x3.Match(L"Mon Rapport 2026.docx", false) && !x3.Match(L"mon rapport.pdf", false) && !x3.Match(L"autre.docx", false),
-              L"ext: combiné avec un nom contenant des espaces");
-        NameMatcher s1(L"taille:>100Mo", false);
+              L"ext: list with , ; . and *.");
+        NameMatcher x3(L"my report ext:docx", false);
+        CHECK(x3.Match(L"My Report 2026.docx", false) && !x3.Match(L"my report.pdf", false) && !x3.Match(L"other.docx", false),
+              L"ext: combined with a name containing spaces");
+        NameMatcher s1(L"size:>100MB", false);
         CHECK(s1.Match(L"a", false, 100 * MB + 1) && !s1.Match(L"a", false, 100 * MB) && !s1.Match(L"d", true, 500 * MB),
-              L"taille:> (strict, fichiers seulement)");
-        NameMatcher s2(L"taille:<=1ko", false);
-        CHECK(s2.Match(L"a", false, 1024) && !s2.Match(L"a", false, 1025) && s2.Match(L"a", false, 0), L"taille:<= (unité en minuscules)");
+              L"size:> (strict, files only)");
+        NameMatcher s2(L"size:<=1kb", false);
+        CHECK(s2.Match(L"a", false, 1024) && !s2.Match(L"a", false, 1025) && s2.Match(L"a", false, 0), L"size:<= (lowercase unit)");
         NameMatcher s3(L"size:1,5Go-2GB", false);
         CHECK(s3.Match(L"a", false, 1536 * MB) && s3.Match(L"a", false, 2048 * MB) && !s3.Match(L"a", false, 1535 * MB),
-              L"taille: intervalle, virgule décimale, alias size:");
-        NameMatcher s4(L"taille:5Mo", false);
+              L"size: range, decimal comma, mixed French/English units");
+        NameMatcher s4(L"size:5MB", false);
         CHECK(s4.Match(L"a", false, 5 * MB) && s4.Match(L"a", false, 6 * MB - 1) && !s4.Match(L"a", false, 6 * MB) &&
-                  !s4.Match(L"a", false, 5 * MB - 1), L"taille: valeur seule = de 5 Mo à moins de 6 Mo");
-        NameMatcher s5(L"taille:vide", false);
-        CHECK(s5.Match(L"a", false, 0) && !s5.Match(L"a", false, 1), L"taille:vide");
-        NameMatcher s6(L"taille:>1Mo rapport ext:pdf", false);
-        CHECK(s6.Match(L"rapport final.pdf", false, 2 * MB) && !s6.Match(L"rapport final.pdf", false, MB) &&
-                  !s6.Match(L"note.pdf", false, 2 * MB), L"options combinées n'importe où");
-        NameMatcher s7(L"^IMG ext:jpg taille:>=1Mo", true);
+                  !s4.Match(L"a", false, 5 * MB - 1), L"size: bare value = from 5 MB up to 6 MB");
+        NameMatcher s5(L"size:empty", false);
+        CHECK(s5.Match(L"a", false, 0) && !s5.Match(L"a", false, 1), L"size:empty");
+        NameMatcher s5fr(L"taille:vide", false);
+        CHECK(s5fr.Match(L"a", false, 0) && !s5fr.Match(L"a", false, 1), L"French alias taille:vide");
+        NameMatcher s6(L"size:>1MB report ext:pdf", false);
+        CHECK(s6.Match(L"report final.pdf", false, 2 * MB) && !s6.Match(L"report final.pdf", false, MB) &&
+                  !s6.Match(L"note.pdf", false, 2 * MB), L"options combined anywhere");
+        NameMatcher s7(L"^IMG ext:jpg taille:>=1Mo", true);  // French alias and units
         CHECK(s7.Valid() && s7.Match(L"IMG_1.jpg", false, MB) && !s7.Match(L"x_IMG.jpg", false, MB), L"options + regex");
-        NameMatcher bad1(L"taille:>beaucoup", false);
-        CHECK(!bad1.Valid() && !bad1.Match(L"a", false, 1), L"taille invalide signalée");
+        NameMatcher bad1(L"size:>lots", false);
+        CHECK(!bad1.Valid() && !bad1.Match(L"a", false, 1), L"invalid size reported");
         NameMatcher bad2(L"ext:", false);
-        CHECK(!bad2.Valid() && !bad2.Match(L"a.txt", false), L"ext: vide signalé");
-        NameMatcher bad3(L"taille:1,2,3Mo", false);
-        CHECK(!bad3.Valid(), L"taille: nombre mal formé signalé");
+        CHECK(!bad2.Valid() && !bad2.Match(L"a.txt", false), L"empty ext: reported");
+        NameMatcher bad3(L"size:1,2,3MB", false);
+        CHECK(!bad3.Valid(), L"size: malformed number reported");
     }
 
     wprintf(L"[ComputeDirSize]\n");
@@ -194,10 +230,10 @@ int wmain(int argc, wchar_t** argv) {
         std::uint64_t bytes = 0, files = 0;
         bool inc = false;
         ComputeDirSize(src, cancel, &bytes, &files, &inc);
-        CHECK(bytes == 64ull * 1024 * 1024 + 1234 + 300000 + 77777 && files == 4 && !inc, L"taille et nombre exacts");
+        CHECK(bytes == 64ull * 1024 * 1024 + 1234 + 300000 + 77777 && files == 4 && !inc, L"exact size and count");
         cancel = true;
         ComputeDirSize(src, cancel, &bytes, &files, &inc);
-        CHECK(bytes == 0, L"annulation immédiate");
+        CHECK(bytes == 0, L"immediate cancellation");
     }
 
     wprintf(L"[QueryDrives]\n");
@@ -205,56 +241,56 @@ int wmain(int argc, wchar_t** argv) {
         wprintf(L"  %s  %-30s type=%u ready=%d free=%s\n", d.root.c_str(), d.label.c_str(), d.type, d.ready,
                 d.hasSpace ? FormatSize(d.freeBytes).c_str() : L"-");
 
-    wprintf(L"[Copie]\n");
+    wprintf(L"[Copy]\n");
     auto r = RunOp({FileOpKind::Copy, Children(src), dst});
-    CHECK(r && SUCCEEDED(r->hr) && !r->aborted, L"copie terminée");
-    CHECK(TreeHashes(dst) == original, L"contenu copié identique (SHA-256)");
-    CHECK(TreeHashes(src) == original, L"source intacte");
-    CHECK(r && r->undo.type == UndoType::RecycleCreated && r->undo.items.size() == 3, L"annulation : 3 éléments de 1er niveau");
+    CHECK(r && SUCCEEDED(r->hr) && !r->aborted, L"copy completed");
+    CHECK(TreeHashes(dst) == original, L"copied content identical (SHA-256)");
+    CHECK(TreeHashes(src) == original, L"source intact");
+    CHECK(r && r->undo.type == UndoType::RecycleCreated && r->undo.items.size() == 3, L"undo: 3 top-level items");
 
-    wprintf(L"[Copie dans le même dossier]\n");
+    wprintf(L"[Copy into the same folder]\n");
     auto rs = RunOp({FileOpKind::Copy, {JoinPath(dst, L"small.txt")}, dst});
     CHECK(rs && SUCCEEDED(rs->hr) && rs->undo.items.size() == 1 && !EqualsPath(rs->undo.items[0].src, JoinPath(dst, L"small.txt")),
-          L"renommage automatique, l'original n'est pas la cible de l'annulation");
+          L"automatic rename, the original is not the undo target");
     if (rs && !rs->undo.items.empty()) {
-        CHECK(Sha256(rs->undo.items[0].src) == original.at(L"small.txt"), L"copie renommée identique");
+        CHECK(Sha256(rs->undo.items[0].src) == original.at(L"small.txt"), L"renamed copy identical");
         FileOpRequest u{FileOpKind::Recycle, {rs->undo.items[0].src}};
         u.isUndo = true;
         auto ur = RunOp(u);
         CHECK(ur && SUCCEEDED(ur->hr) && Sha256(JoinPath(dst, L"small.txt")) == original.at(L"small.txt"),
-              L"annulation : seule la copie est partie, l'original reste");
+              L"undo: only the copy is gone, the original stays");
     }
 
-    wprintf(L"[Annulation de la copie]\n");
+    wprintf(L"[Undo copy]\n");
     {
         FileOpRequest u;
         u.kind = FileOpKind::Recycle;
         u.isUndo = true;
         for (auto& it : r->undo.items) u.sources.push_back(it.src);
         auto ur = RunOp(u);
-        CHECK(ur && SUCCEEDED(ur->hr) && Children(dst).empty(), L"copies placées à la corbeille");
-        CHECK(TreeHashes(src) == original, L"source toujours intacte");
+        CHECK(ur && SUCCEEDED(ur->hr) && Children(dst).empty(), L"copies sent to the Recycle Bin");
+        CHECK(TreeHashes(src) == original, L"source still intact");
     }
 
-    wprintf(L"[Déplacement]\n");
+    wprintf(L"[Move]\n");
     auto m = RunOp({FileOpKind::Move, Children(src), dst2});
-    CHECK(m && SUCCEEDED(m->hr) && Children(src).empty(), L"source vidée");
-    CHECK(TreeHashes(dst2) == original, L"contenu déplacé identique");
+    CHECK(m && SUCCEEDED(m->hr) && Children(src).empty(), L"source emptied");
+    CHECK(TreeHashes(dst2) == original, L"moved content identical");
     CHECK(m && m->undo.type == UndoType::MoveBack && m->undo.items.size() == 3 && m->removed.size() == 3,
-          L"annulation et éléments retirés enregistrés");
+          L"undo record and removed items recorded");
 
-    wprintf(L"[Annulation du déplacement]\n");
+    wprintf(L"[Undo move]\n");
     {
         FileOpRequest u;
         u.kind = FileOpKind::MoveBack;
         u.isUndo = true;
         u.items = m->undo.items;
         auto ur = RunOp(u);
-        CHECK(ur && SUCCEEDED(ur->hr) && Children(dst2).empty(), L"destination vidée");
-        CHECK(TreeHashes(src) == original, L"tout est revenu, contenu identique");
+        CHECK(ur && SUCCEEDED(ur->hr) && Children(dst2).empty(), L"destination emptied");
+        CHECK(TreeHashes(src) == original, L"everything is back, content identical");
     }
 
-    wprintf(L"[Annulation d'un renommage]\n");
+    wprintf(L"[Undo rename]\n");
     {
         RenameItem(nullptr, JoinPath(src, L"small.txt"), L"renamed.txt");
         FileOpRequest u;
@@ -262,31 +298,31 @@ int wmain(int argc, wchar_t** argv) {
         u.isUndo = true;
         u.items.push_back(FileOpItem{JoinPath(src, L"renamed.txt"), src, L"small.txt", {}});
         auto ur = RunOp(u);
-        CHECK(ur && SUCCEEDED(ur->hr) && TreeHashes(src) == original, L"nom d'origine restauré");
+        CHECK(ur && SUCCEEDED(ur->hr) && TreeHashes(src) == original, L"original name restored");
     }
 
-    wprintf(L"[Corbeille puis restauration]\n");
+    wprintf(L"[Recycle Bin, then restore]\n");
     {
         auto d = RunOp({FileOpKind::Recycle, {JoinPath(src, L"sub")}});
         CHECK(d && SUCCEEDED(d->hr) && GetFileAttributesW(JoinPath(src, L"sub").c_str()) == INVALID_FILE_ATTRIBUTES,
-              L"dossier mis à la corbeille");
+              L"folder sent to the Recycle Bin");
         CHECK(d && d->undo.type == UndoType::Restore && d->undo.items.size() == 1 && !d->undo.items[0].pidl.empty(),
-              L"élément de la corbeille mémorisé");
+              L"Recycle Bin item recorded");
         if (d && !d->undo.items.empty()) {
             FileOpRequest u;
             u.kind = FileOpKind::Restore;
             u.isUndo = true;
             u.items = d->undo.items;
             auto ur = RunOp(u);
-            CHECK(ur && SUCCEEDED(ur->hr) && TreeHashes(src) == original, L"dossier restauré, contenu identique");
+            CHECK(ur && SUCCEEDED(ur->hr) && TreeHashes(src) == original, L"folder restored, content identical");
         }
     }
 
-    wprintf(L"[Garde-fous]\n");
-    CHECK(FilterSources(FileOpKind::Move, {JoinPath(src, L"small.txt")}, src).empty(), L"déplacer vers son dossier = rien");
-    CHECK(FilterSources(FileOpKind::Copy, {src}, JoinPath(src, L"sub")).empty(), L"copier un dossier dans lui-même = refusé");
+    wprintf(L"[Guards]\n");
+    CHECK(FilterSources(FileOpKind::Move, {JoinPath(src, L"small.txt")}, src).empty(), L"moving into its own folder = nothing");
+    CHECK(FilterSources(FileOpKind::Copy, {src}, JoinPath(src, L"sub")).empty(), L"copying a folder into itself = refused");
 
-    wprintf(L"\n%s (%d échec(s))\n", g_fail ? L"ÉCHEC" : L"SUCCÈS", g_fail);
+    wprintf(L"\n%s (%d failure(s))\n", g_fail ? L"FAILED" : L"PASSED", g_fail);
     OleUninitialize();
     return g_fail ? 1 : 0;
 }

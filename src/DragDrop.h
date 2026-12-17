@@ -5,16 +5,16 @@
 struct IFileDropHost {
     virtual ~IFileDropHost() = default;
     virtual HWND Window() const = 0;
-    // Dossier de destination sous le point écran (sous-dossier survolé ou dossier du panneau).
-    // Met aussi en surbrillance l'élément survolé. Chaîne vide => dépôt refusé.
+    // Destination folder under the screen point (hovered subfolder or the pane's folder).
+    // Also highlights the hovered item. Empty string => drop refused.
     virtual std::wstring DropDirectory(int pane, POINT screenPt) = 0;
     virtual void DropLeave(int pane) = 0;
     virtual void DropCompleted(int pane) = 0;
 };
 
-// Cible de dépôt qui délègue au IDropTarget du dossier Shell visé : le Shell gère lui-même
-// copier/déplacer/lien, Ctrl/Maj, le menu du clic droit, les fichiers virtuels, etc.
+// Drop target that delegates to the IDropTarget of the target Shell folder: the Shell itself
+// handles copy/move/link, Ctrl/Shift, the right-click menu, virtual files, etc.
 IDropTarget* CreateFileDropTarget(IFileDropHost* host, int pane);
 
-// Lance un glisser depuis la liste (image de glisser fournie par la ListView).
+// Starts a drag from the list (drag image provided by the ListView).
 HRESULT DoFileDragDrop(HWND sourceList, const std::vector<std::wstring>& paths, POINT screenPt, DWORD* effect);

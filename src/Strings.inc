@@ -1,0 +1,284 @@
+// User interface strings: NE_STR(Id, English, French).
+// English is the reference text; French is its translation. Included by Lang.h (ids) and
+// Lang.cpp (table), so both languages always have the same entries in the same order.
+// Format strings must use the same printf specifiers, in the same order, in both languages.
+
+// --- Errors and generic -------------------------------------------------------------------------
+NE_STR(ErrorCodeFmt, L"Error %lu", L"Erreur %lu")
+NE_STR(CannotOpenFolderFmt, L"Cannot open the folder: %s", L"Impossible d'ouvrir le dossier : %s")
+NE_STR(ItemOne, L" item", L" élément")
+NE_STR(ItemMany, L" items", L" éléments")
+
+// --- Toolbar --------------------------------------------------------------------------------------
+NE_STR(CuePath, L"Path", L"Chemin")
+NE_STR(CueFilter, L"Filter the folder (*.jpg;*.png)", L"Filtrer le dossier (*.jpg;*.png)")
+NE_STR(CueFilterRegex, L"Filter by regex", L"Filtrer par regex")
+NE_STR(CueSearch, L"Search in subfolders", L"Rechercher dans les sous-dossiers")
+NE_STR(CueSearchRegex, L"Regex in subfolders", L"Regex dans les sous-dossiers")
+NE_STR(BtnSubfolders, L"Subfolders", L"Sous-dossiers")
+NE_STR(TipBack, L"Back (Alt+Left)", L"Précédent (Alt+Gauche)")
+NE_STR(TipForward, L"Forward (Alt+Right)", L"Suivant (Alt+Droite)")
+NE_STR(TipUp, L"Parent folder (Alt+Up)", L"Dossier parent (Alt+Haut)")
+NE_STR(TipRefresh, L"Refresh (F5)", L"Actualiser (F5)")
+NE_STR(TipTree, L"Folder tree (Ctrl+Shift+E)", L"Arborescence des dossiers (Ctrl+Maj+E)")
+NE_STR(TipView, L"View mode (Ctrl+mouse wheel)", L"Mode d'affichage (Ctrl+molette)")
+NE_STR(TipDual, L"Dual pane (F9)", L"Double panneau (F9)")
+NE_STR(TipPreview, L"Preview pane (Alt+P)", L"Volet d'aperçu (Alt+P)")
+NE_STR(TipRecursive, L"Also search subfolders (Ctrl+Shift+F)", L"Rechercher aussi dans les sous-dossiers (Ctrl+Maj+F)")
+NE_STR(TipRegex, L"Regular expressions (Ctrl+Shift+R)", L"Expressions régulières (Ctrl+Maj+R)")
+NE_STR(TipDriveLeft, L"Left pane drive (Alt+F1)", L"Lecteur du panneau gauche (Alt+F1)")
+NE_STR(TipDriveRight, L"Right pane drive (Alt+F2)", L"Lecteur du panneau droit (Alt+F2)")
+
+// --- View modes -----------------------------------------------------------------------------------
+NE_STR(ViewLarge, L"Large icons", L"Grandes icônes")
+NE_STR(ViewMedium, L"Medium icons", L"Icônes moyennes")
+NE_STR(ViewSmall, L"Small icons", L"Petites icônes")
+NE_STR(ViewList, L"List", L"Liste")
+NE_STR(ViewDetails, L"Details", L"Détails")
+
+// --- List columns ---------------------------------------------------------------------------------
+NE_STR(ColName, L"Name", L"Nom")
+NE_STR(ColModified, L"Date modified", L"Modifié le")
+NE_STR(ColType, L"Type", L"Type")
+NE_STR(ColSize, L"Size", L"Taille")
+NE_STR(ColFolder, L"Folder", L"Dossier")
+
+// --- Tree -----------------------------------------------------------------------------------------
+NE_STR(TreeFavorites, L"Favorites", L"Favoris")
+NE_STR(TreeThisPC, L"This PC", L"Ce PC")
+NE_STR(FavHome, L"Home", L"Dossier personnel")
+NE_STR(FavDesktop, L"Desktop", L"Bureau")
+NE_STR(FavDownloads, L"Downloads", L"Téléchargements")
+NE_STR(FavDocuments, L"Documents", L"Documents")
+NE_STR(FavPictures, L"Pictures", L"Images")
+NE_STR(FavMusic, L"Music", L"Musique")
+NE_STR(FavVideos, L"Videos", L"Vidéos")
+NE_STR(Loading, L"Loading…", L"Chargement…")
+
+// --- Window title and status bar ------------------------------------------------------------------
+NE_STR(TitleSearchFmt, L"Search: %s", L"Recherche : %s")
+NE_STR(StatusOpeningFmt, L"Opening %s…", L"Ouverture de %s…")
+NE_STR(StatusItemsFmt, L"%d item(s)  (%d folder(s), %d file(s), %s)", L"%d élément(s)  (%d dossier(s), %d fichier(s), %s)")
+NE_STR(StatusSelectedFmt, L"   —   %zu selected", L"   —   %zu sélectionné(s)")
+NE_STR(StatusSearchingFmt, L"Searching for “%.80s”…  %llu found, %llu folder(s) scanned",
+       L"Recherche de « %.80s »…  %llu trouvé(s), %llu dossier(s) parcouru(s)")
+NE_STR(StatusSearchDoneFmt, L"%llu result(s) for “%.80s” in %llu folder(s)%s",
+       L"%llu résultat(s) pour « %.80s » dans %llu dossier(s)%s")
+NE_STR(StatusLimitReached, L" — 50,000 limit reached", L" — limite de 50 000 atteinte")
+NE_STR(StatusFilterFmt, L"Filter: “%s”   (Esc to clear)", L"Filtre : « %s »   (Échap pour effacer)")
+NE_STR(StatusFilterRegexFmt, L"Filter (regex): “%s”   (Esc to clear)", L"Filtre (regex) : « %s »   (Échap pour effacer)")
+NE_STR(StatusFreeFmt, L"Free: %s of %s", L"Libre : %s sur %s")
+NE_STR(OpsRunningOneFmt, L"%d operation in progress", L"%d opération en cours")
+NE_STR(OpsRunningManyFmt, L"%d operations in progress", L"%d opérations en cours")
+
+// --- Navigation -----------------------------------------------------------------------------------
+NE_STR(DriveNotReadyFmt, L"Drive %s not ready (no media inserted?)", L"Lecteur %s non prêt (aucun support inséré ?)")
+NE_STR(NotFoundFmt, L"Not found: %s — %s", L"Introuvable : %s — %s")
+
+// --- Drive dropdown -------------------------------------------------------------------------------
+NE_STR(DriveNoMedia, L"no media", L"aucun support")
+NE_STR(DriveFreeFmt, L"%s free of %s", L"%s libres sur %s")
+NE_STR(NetworkDriveFmt, L"Network Drive (%s)", L"Lecteur réseau (%s)")
+
+// --- Context menus --------------------------------------------------------------------------------
+NE_STR(MenuOpenNewTab, L"Open in new tab", L"Ouvrir dans un nouvel onglet")
+NE_STR(MenuOpenOtherPane, L"Open in the other pane", L"Ouvrir dans l'autre panneau")
+NE_STR(MenuOpenLocation, L"Open file location", L"Ouvrir l'emplacement")
+NE_STR(MenuComputeSize, L"Calculate size", L"Calculer la taille")
+NE_STR(MenuOpen, L"Open", L"Ouvrir")
+NE_STR(MenuCut, L"Cut", L"Couper")
+NE_STR(MenuCopy, L"Copy", L"Copier")
+NE_STR(MenuDeleteFmt, L"Delete (%zu items)", L"Supprimer (%zu éléments)")
+NE_STR(MenuCopyPath, L"Copy path", L"Copier le chemin")
+NE_STR(MenuProperties, L"Properties", L"Propriétés")
+
+// --- Undo -----------------------------------------------------------------------------------------
+NE_STR(UndoMenu, L"Undo\tCtrl+Z", L"Annuler\tCtrl+Z")
+NE_STR(UndoMenuFmt, L"Undo %s\tCtrl+Z", L"Annuler %s\tCtrl+Z")
+NE_STR(UndoLabelCopyFmt, L"copy of %s", L"la copie de %s")
+NE_STR(UndoLabelMoveFmt, L"move of %s", L"le déplacement de %s")
+NE_STR(UndoLabelDeleteFmt, L"deletion of %s", L"la suppression de %s")
+NE_STR(UndoLabelRenameFmt, L"rename of “%s”", L"le renommage de « %s »")
+NE_STR(UndoTitle, L"Undo", L"Annuler")
+NE_STR(UndoCopyConfirmFmt, L"Undo %s?\n\n%zu item(s) created by the copy will be moved to the Recycle Bin.",
+       L"Annuler %s ?\n\n%zu élément(s) créé(s) par la copie seront placés dans la Corbeille.")
+NE_STR(NothingToUndo, L"Nothing to undo", L"Rien à annuler")
+NE_STR(UndoCopiesGone, L"The copied items no longer exist: nothing to undo",
+       L"Les éléments copiés n'existent plus : rien à annuler")
+
+// --- File operations ------------------------------------------------------------------------------
+NE_STR(CloseWhileRunningFmt,
+       L"%d file operation(s) in progress.\n\nThe window will close automatically once the operations are finished.\n"
+       L"Close when the operations finish?",
+       L"%d opération(s) sur des fichiers en cours.\n\nLa fenêtre sera fermée automatiquement une fois les opérations "
+       L"terminées.\nFermer à la fin des opérations ?")
+NE_STR(ShutdownReason, L"Native Explorer: file copy or move in progress",
+       L"Native Explorer : copie ou déplacement de fichiers en cours")
+NE_STR(OpStartFailed, L"Cannot start the operation (insufficient resources).",
+       L"Impossible de démarrer l'opération (ressources insuffisantes).")
+NE_STR(OpInterrupted, L"Operation interrupted", L"Opération interrompue")
+NE_STR(OpFailedFmt, L"Operation failed (code 0x%08X)", L"Échec de l'opération (code 0x%08X)")
+NE_STR(OpenManyFmt, L"Open %zu items?", L"Ouvrir %zu éléments ?")
+NE_STR(RenameTitle, L"Rename", L"Renommer")
+NE_STR(RenameInvalid,
+       L"Invalid name.\n\nA file name cannot contain any of the following characters:\n"
+       L"\\ / : * ? \" < > |\nand cannot end with a space or a period.",
+       L"Nom invalide.\n\nUn nom de fichier ne peut pas contenir les caractères suivants :\n"
+       L"\\ / : * ? \" < > |\net ne peut pas se terminer par un espace ou un point.")
+NE_STR(NewFolder, L"New folder", L"Nouveau dossier")
+NE_STR(NewFolderNumberedFmt, L"New folder (%d)", L"Nouveau dossier (%d)")
+
+// --- Search errors --------------------------------------------------------------------------------
+NE_STR(ErrRegexFmt, L"Invalid regular expression: %s", L"Expression régulière invalide : %s")
+NE_STR(ErrExtEmpty, L"The ext: option has no extension (example: ext:pdf or ext:jpg,png)",
+       L"Option ext: sans extension (exemple : ext:pdf ou ext:jpg,png)")
+NE_STR(ErrSizeFmt, L"Invalid size: “%s” (examples: size:>100MB, size:1MB-1GB, size:empty)",
+       L"Taille invalide : « %s » (exemples : taille:>100Mo, taille:1Mo-1Go, taille:vide)")
+
+// --- Preview pane ---------------------------------------------------------------------------------
+NE_STR(PreviewSelect, L"Select a file to preview", L"Sélectionnez un fichier pour l'aperçu")
+NE_STR(PreviewFolder, L"Folder", L"Dossier")
+NE_STR(PreviewInternet, L"Preview disabled: file from the Internet", L"Aperçu désactivé : fichier provenant d'Internet")
+NE_STR(PreviewNone, L"No preview for this file type", L"Pas d'aperçu pour ce type de fichier")
+NE_STR(PreviewTooLarge, L"File too large for text preview", L"Fichier trop volumineux pour l'aperçu texte")
+NE_STR(PreviewBinary, L"Binary file", L"Fichier binaire")
+
+// --- Sizes ----------------------------------------------------------------------------------------
+NE_STR(SizeBytesFmt, L"%llu bytes", L"%llu o")
+NE_STR(SizeKBFmt, L"%.1f KB", L"%.1f Ko")
+NE_STR(SizeMBFmt, L"%.1f MB", L"%.1f Mo")
+NE_STR(SizeGBFmt, L"%.2f GB", L"%.2f Go")
+
+// --- Help -----------------------------------------------------------------------------------------
+NE_STR(HelpShortcutsTitle, L"Keyboard shortcuts", L"Raccourcis clavier")
+NE_STR(HelpShortcuts,
+       L"NAVIGATION\n"
+       L"Alt+Left / Alt+Right\tBack / Forward\n"
+       L"Alt+Up, Backspace\tParent folder\n"
+       L"Ctrl+L, Alt+D\t\tAddress bar\n"
+       L"Alt+F1 / Alt+F2\t\tLeft / right pane drive\n"
+       L"F5\t\t\tRefresh\n\n"
+       L"TABS AND PANES\n"
+       L"Ctrl+T / Ctrl+W\t\tNew tab / Close tab\n"
+       L"Ctrl+Tab, Ctrl+Shift+Tab\tNext / previous tab\n"
+       L"F9\t\t\tDual pane\n"
+       L"Tab\t\t\tSwitch pane\n"
+       L"Ctrl+Shift+E\t\tFolder tree\n"
+       L"Alt+P\t\t\tPreview pane\n\n"
+       L"FILES\n"
+       L"Ctrl+C / Ctrl+X / Ctrl+V\tCopy / Cut / Paste\n"
+       L"Ctrl+Z\t\t\tUndo the last operation\n"
+       L"F6 / Shift+F6\t\tCopy / Move to the other pane\n"
+       L"F2\t\t\tRename\n"
+       L"Del / Shift+Del\t\tRecycle Bin / Delete permanently\n"
+       L"Ctrl+Shift+N\t\tNew folder\n"
+       L"Ctrl+Shift+C\t\tCopy path\n"
+       L"Ctrl+Shift+S\t\tCalculate folder sizes\n"
+       L"Alt+Enter\t\tProperties\n\n"
+       L"SEARCH AND VIEW\n"
+       L"Ctrl+F, Ctrl+E\t\tFilter the folder\n"
+       L"Ctrl+Shift+F\t\tSearch in subfolders\n"
+       L"Ctrl+Shift+R\t\tRegular expressions\n"
+       L"Esc\t\t\tStop / clear the search\n"
+       L"Ctrl+H\t\t\tHidden files\n"
+       L"Ctrl+Shift+2 … 6, Ctrl+wheel\tView mode\n"
+       L"F1\t\t\tThis help",
+       L"NAVIGATION\n"
+       L"Alt+Gauche / Alt+Droite\tPrécédent / Suivant\n"
+       L"Alt+Haut, Retour arrière\tDossier parent\n"
+       L"Ctrl+L, Alt+D\t\tBarre d'adresse\n"
+       L"Alt+F1 / Alt+F2\t\tLecteur du panneau gauche / droit\n"
+       L"F5\t\t\tActualiser\n\n"
+       L"ONGLETS ET PANNEAUX\n"
+       L"Ctrl+T / Ctrl+W\t\tNouvel onglet / Fermer l'onglet\n"
+       L"Ctrl+Tab, Ctrl+Maj+Tab\tOnglet suivant / précédent\n"
+       L"F9\t\t\tDouble panneau\n"
+       L"Tab\t\t\tChanger de panneau\n"
+       L"Ctrl+Maj+E\t\tArborescence\n"
+       L"Alt+P\t\t\tVolet d'aperçu\n\n"
+       L"FICHIERS\n"
+       L"Ctrl+C / Ctrl+X / Ctrl+V\tCopier / Couper / Coller\n"
+       L"Ctrl+Z\t\t\tAnnuler la dernière opération\n"
+       L"F6 / Maj+F6\t\tCopier / Déplacer vers l'autre panneau\n"
+       L"F2\t\t\tRenommer\n"
+       L"Suppr / Maj+Suppr\tCorbeille / Suppression définitive\n"
+       L"Ctrl+Maj+N\t\tNouveau dossier\n"
+       L"Ctrl+Maj+C\t\tCopier le chemin\n"
+       L"Ctrl+Maj+S\t\tCalculer la taille des dossiers\n"
+       L"Alt+Entrée\t\tPropriétés\n\n"
+       L"RECHERCHE ET AFFICHAGE\n"
+       L"Ctrl+F, Ctrl+E\t\tFiltrer le dossier\n"
+       L"Ctrl+Maj+F\t\tRecherche dans les sous-dossiers\n"
+       L"Ctrl+Maj+R\t\tExpressions régulières\n"
+       L"Échap\t\t\tArrêter / effacer la recherche\n"
+       L"Ctrl+H\t\t\tFichiers cachés\n"
+       L"Ctrl+Maj+2 … 6, Ctrl+molette\tMode d'affichage\n"
+       L"F1\t\t\tCette aide")
+NE_STR(HelpSearchTitle, L"Search syntax", L"Syntaxe de recherche")
+NE_STR(HelpSearch,
+       L"The search box filters the current folder. With \"Subfolders\", the search walks the whole "
+       L"tree in the background (50,000 results at most).\n\n"
+       L"NORMAL MODE\n"
+       L"report\t\tnames containing \"report\"\n"
+       L"*.pdf\t\tnames ending in .pdf\n"
+       L"photo??.jpg\t? = any single character\n"
+       L"*.jpg;*.png\tseveral patterns separated by \";\"\n\n"
+       L"ITEM TYPE (prefix, both modes)\n"
+       L"file:report\tfiles only (French alias: \"fichier:\")\n"
+       L"dir:photo*\tfolders only (French alias: \"dossier:\")\n"
+       L"dir:\t\tall folders\n\n"
+       L"OPTIONS (anywhere, can be combined, files only)\n"
+       L"ext:pdf\t\textension (several: ext:jpg,png)\n"
+       L"size:>100MB\tlarger than 100 MB (also <, >=, <=)\n"
+       L"size:1MB-1GB\tbetween two sizes\n"
+       L"size:5MB\t\tfrom 5 MB up to 6 MB\n"
+       L"size:empty\tempty files\n"
+       L"Units: B, KB, MB, GB, TB (base 1024). French aliases: taille:, vide, o/Ko/Mo/Go/To.\n"
+       L"Example: report ext:pdf size:>1MB\n\n"
+       L"REGEX MODE (\".*\" button or Ctrl+Shift+R)\n"
+       L"Case-insensitive ECMAScript regular expressions, searched in the name:\n"
+       L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"
+       L"\\.(mp4|mkv|avi)$\tvideos\n"
+       L"^(?!.*\\.tmp$)\t\teverything except .tmp files\n"
+       L"\\d{4}-\\d{2}-\\d{2}\ta YYYY-MM-DD date in the name\n\n"
+       L"An invalid expression is reported in the status bar.",
+       L"La zone de recherche filtre le dossier courant. Avec « Sous-dossiers », la recherche "
+       L"parcourt toute l'arborescence en arrière-plan (50 000 résultats au plus).\n\n"
+       L"MODE NORMAL\n"
+       L"rapport\t\tnoms contenant « rapport »\n"
+       L"*.pdf\t\tnoms se terminant par .pdf\n"
+       L"photo??.jpg\t? = un caractère quelconque\n"
+       L"*.jpg;*.png\tplusieurs motifs séparés par « ; »\n\n"
+       L"TYPE D'ÉLÉMENT (préfixe, dans les deux modes)\n"
+       L"fichier:rapport\tfichiers seulement (aussi « file: »)\n"
+       L"dossier:photo*\tdossiers seulement (aussi « dir: »)\n"
+       L"dossier:\t\ttous les dossiers\n\n"
+       L"OPTIONS (n'importe où, combinables, fichiers seulement)\n"
+       L"ext:pdf\t\textension (plusieurs : ext:jpg,png)\n"
+       L"taille:>100Mo\tplus de 100 Mo (aussi <, >=, <=)\n"
+       L"taille:1Mo-1Go\tentre deux tailles\n"
+       L"taille:5Mo\tde 5 Mo à moins de 6 Mo\n"
+       L"taille:vide\tfichiers vides\n"
+       L"Unités : o, Ko, Mo, Go, To (base 1024). Aussi en anglais : size:, empty, B/KB/MB/GB/TB.\n"
+       L"Exemple : rapport ext:pdf taille:>1Mo\n\n"
+       L"MODE REGEX (bouton « .* » ou Ctrl+Maj+R)\n"
+       L"Expressions régulières ECMAScript, sans distinction de casse, cherchées dans le nom :\n"
+       L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"
+       L"\\.(mp4|mkv|avi)$\tvidéos\n"
+       L"^(?!.*\\.tmp$)\t\ttout sauf les .tmp\n"
+       L"\\d{4}-\\d{2}-\\d{2}\tune date AAAA-MM-JJ dans le nom\n\n"
+       L"Une expression invalide est signalée dans la barre d'état.")
+NE_STR(HelpAboutTitle, L"About Native Explorer", L"À propos de Native Explorer")
+NE_STR(HelpAboutFmt,
+       L"Native Explorer — version %s\n\n"
+       L"Native file manager for Windows (Win32, C++20).\n"
+       L"Tabs, dual pane, preview, recursive search with regular expressions, "
+       L"background file operations with undo (Ctrl+Z).\n\n"
+       L"Copies, moves and deletions use the Windows copy engine "
+       L"(IFileOperation): same conflict and progress dialogs as Explorer.",
+       L"Native Explorer — version %s\n\n"
+       L"Explorateur de fichiers natif pour Windows (Win32, C++20).\n"
+       L"Onglets, double panneau, aperçu, recherche récursive avec expressions régulières, "
+       L"opérations sur les fichiers en arrière-plan avec annulation (Ctrl+Z).\n\n"
+       L"Les copies, déplacements et suppressions utilisent le moteur de copie de Windows "
+       L"(IFileOperation) : mêmes dialogues de conflit et de progression que l'Explorateur.")

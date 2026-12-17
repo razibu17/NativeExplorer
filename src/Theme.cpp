@@ -18,7 +18,7 @@ constexpr DWORD kDwmUseImmersiveDarkMode = 20;  // DWMWA_USE_IMMERSIVE_DARK_MODE
 constexpr UINT WM_UAHDRAWMENU = 0x0091;
 constexpr UINT WM_UAHDRAWMENUITEM = 0x0092;
 
-// Structures non documentées utilisées par la barre de menus (cf. projet win32-darkmode).
+// Undocumented structures used by the menu bar (cf. the win32-darkmode project).
 struct UAHMENU {
     HMENU hmenu;
     HDC hdc;
@@ -96,7 +96,7 @@ const Palette kDark{true,
 namespace theme {
 
 void Init() {
-    // Les ordinaux d'uxtheme ne sont stables qu'à partir de Windows 10 1903 (build 18362).
+    // uxtheme ordinals are only stable from Windows 10 1903 (build 18362) onward.
     if (WindowsBuild() < 18362) {
         return;
     }
@@ -249,7 +249,7 @@ bool HandleMenuBar(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, const Pale
     case WM_NCPAINT:
     case WM_NCACTIVATE: {
         *result = DefWindowProcW(hwnd, msg, wParam, lParam);
-        // Recouvre la ligne claire que Windows dessine sous la barre de menus.
+        // Covers the light line that Windows draws under the menu bar.
         MENUBARINFO mbi{};
         mbi.cbSize = sizeof(mbi);
         if (!GetMenuBarInfo(hwnd, OBJID_MENU, 0, &mbi)) {

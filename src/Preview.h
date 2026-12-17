@@ -34,5 +34,5 @@ private:
     IPreviewHandler* handler_ = nullptr;
     HBITMAP bitmap_ = nullptr;
     std::wstring current_;
-    std::wstring message_ = L"Sélectionnez un fichier pour l'aperçu";
+    std::wstring message_ = T(S::PreviewSelect);
 };

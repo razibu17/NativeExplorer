@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "Lang.h"
 #include "resource.h"
 
 inline int DpiScale(HWND hwnd, int value) {
@@ -39,7 +40,7 @@ inline int DpiScale(HWND hwnd, int value) {
     return MulDiv(value, static_cast<int>(dpi), 96);
 }
 
-// Petit pointeur intelligent COM (évite les fuites sur les chemins d'erreur).
+// Small COM smart pointer (avoids leaks on error paths).
 template <typename T>
 class ComPtr {
 public:
@@ -80,7 +81,7 @@ private:
     T* p_ = nullptr;
 };
 
-// "\\serveur\partage" (avec ou sans barre finale) est une racine UNC.
+// "\\server\share" (with or without a trailing backslash) is a UNC root.
 inline bool IsUncRoot(const std::wstring& path) {
     if (path.size() < 5 || path[0] != L'\\' || path[1] != L'\\' || path[2] == L'?' || path[2] == L'.') {
         return false;
@@ -154,7 +155,7 @@ inline bool EqualsPath(const std::wstring& a, const std::wstring& b) {
     return CompareStringOrdinal(x.c_str(), -1, y.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
-// Vrai si "child" est égal à "parent" ou se trouve à l'intérieur.
+// True if "child" equals "parent" or is inside it.
 inline bool IsSameOrInside(const std::wstring& parent, const std::wstring& child) {
     const std::wstring p = StripTrailingSlash(parent);
     const std::wstring c = StripTrailingSlash(child);
@@ -177,7 +178,7 @@ inline std::wstring FileNameOf(const std::wstring& path) {
     return p.substr(slash + 1);
 }
 
-// Valide un nom de fichier saisi par l'utilisateur (pas de séparateur => pas de déplacement caché).
+// Validates a file name typed by the user (no separator => no hidden move).
 inline bool IsValidFileName(const std::wstring& name) {
     if (name.empty() || name.size() > 255 || name == L"." || name == L"..") {
         return false;
@@ -194,17 +195,23 @@ inline bool IsValidFileName(const std::wstring& name) {
 }
 
 inline std::wstring FormatSize(std::uint64_t bytes) {
-    wchar_t buf[64];
+    std::wstring s;
     if (bytes < 1024) {
-        swprintf_s(buf, L"%llu o", static_cast<unsigned long long>(bytes));
+        s = Fmt(S::SizeBytesFmt, static_cast<unsigned long long>(bytes));
     } else if (bytes < 1024ull * 1024) {
-        swprintf_s(buf, L"%.1f Ko", bytes / 1024.0);
+        s = Fmt(S::SizeKBFmt, bytes / 1024.0);
     } else if (bytes < 1024ull * 1024 * 1024) {
-        swprintf_s(buf, L"%.1f Mo", bytes / (1024.0 * 1024.0));
+        s = Fmt(S::SizeMBFmt, bytes / (1024.0 * 1024.0));
     } else {
-        swprintf_s(buf, L"%.2f Go", bytes / (1024.0 * 1024.0 * 1024.0));
+        s = Fmt(S::SizeGBFmt, bytes / (1024.0 * 1024.0 * 1024.0));
     }
-    return buf;
+    // Decimal separator of the GUI language, whatever the C runtime locale: "3.4 KB" / "3,4 Ko".
+    if (CurrentLang() == Lang::Fr) {
+        std::replace(s.begin(), s.end(), L'.', L',');
+    } else {
+        std::replace(s.begin(), s.end(), L',', L'.');
+    }
+    return s;
 }
 
 inline std::wstring FormatFileTime(const FILETIME& ft) {
@@ -232,6 +239,6 @@ struct FileItem {
     int iconIndex = 0;
     std::wstring typeName;
     std::wstring location;
-    // Taille d'un dossier calculée à la demande : 0 inconnue, 1 en cours, 2 connue, 3 partielle (accès refusé).
+    // Folder size computed on demand: 0 unknown, 1 computing, 2 known, 3 partial (access denied).
     int dirSizeState = 0;
 };

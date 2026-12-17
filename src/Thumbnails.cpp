@@ -21,8 +21,8 @@ bool IsCommonImage(const std::wstring& path) {
     return false;
 }
 
-// Recompose la vignette dans une cellule carrée size x size, centrée, en BGRA prémultiplié
-// (format attendu par les listes d'images 32 bits).
+// Recomposes the thumbnail in a square size x size cell, centered, as premultiplied BGRA
+// (the format expected by 32-bit image lists).
 HBITMAP ComposeCell(HBITMAP src, int size) {
     BITMAP bm{};
     if (!GetObjectW(src, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 || bm.bmWidth > 4096 ||
@@ -35,7 +35,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;  // de haut en bas
+    bi.bmiHeader.biHeight = -h;  // top-down
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
@@ -46,7 +46,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
         return nullptr;
     }
 
-    // Alpha entièrement nul => image opaque (JPEG…). Sinon alpha "droit" à prémultiplier.
+    // All-zero alpha => opaque image (JPEG…). Otherwise straight alpha to premultiply.
     bool anyAlpha = false;
     for (std::uint32_t px : pixels) {
         if (px >> 24) {
@@ -66,7 +66,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
         }
     }
 
-    // Mise à l'échelle (plus proche voisin) seulement si la vignette dépasse la cellule.
+    // Scaling (nearest neighbor) only if the thumbnail exceeds the cell.
     int dw = w;
     int dh = h;
     if (w > size || h > size) {
@@ -106,8 +106,8 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
 }
 
 HBITMAP MakeThumbnail(const ThumbRequest& r) {
-    // Même politique que le volet d'aperçu : pour un fichier venu d'Internet, on ne laisse
-    // analyser que les formats d'image courants (pas de PDF, documents Office, etc.).
+    // Same policy as the preview pane: for a file from the Internet, only common
+    // image formats may be parsed (no PDF, Office documents, etc.).
     if (IsFromInternetZone(r.path) && !IsCommonImage(r.path)) {
         return nullptr;
     }
@@ -146,7 +146,7 @@ void PostResult(HWND hwnd, std::unique_ptr<ThumbResult> result) {
     if (PostMessageW(hwnd, WM_THUMB_DONE, 0, reinterpret_cast<LPARAM>(result.get()))) {
         result.release();
     } else if (bmp) {
-        DeleteObject(bmp);  // fenêtre détruite
+        DeleteObject(bmp);  // window destroyed
     }
 }
 
@@ -163,8 +163,8 @@ bool ThumbnailLoader::Start(HWND notify) {
         return true;
     }
     state_->hwnd = notify;
-    // Le thread garde sa propre référence à l'état : il peut survivre brièvement à l'objet
-    // si une extraction bloque (partage réseau) au moment de la fermeture.
+    // The thread keeps its own reference to the state: it can briefly outlive the object
+    // if an extraction blocks (network share) at shutdown.
     auto* arg = new std::shared_ptr<State>(state_);
     const uintptr_t th = _beginthreadex(
         nullptr, 0,
@@ -182,7 +182,7 @@ bool ThumbnailLoader::Start(HWND notify) {
                     ReleaseSRWLockExclusive(&s.lock);
                     break;
                 }
-                req = std::move(s.queue.back());  // LIFO : les éléments affichés en dernier d'abord
+                req = std::move(s.queue.back());  // LIFO: most recently displayed items first
                 s.queue.pop_back();
                 ReleaseSRWLockExclusive(&s.lock);
 
@@ -226,7 +226,7 @@ void ThumbnailLoader::Request(ThumbRequest request) {
     AcquireSRWLockExclusive(&state_->lock);
     state_->queue.push_back(std::move(request));
     if (state_->queue.size() > kMaxQueue) {
-        // Élément sorti de l'écran depuis longtemps : on le signale pour qu'il soit redemandé.
+        // Item scrolled off screen long ago: report it so that it is requested again.
         dropped = std::make_unique<ThumbResult>();
         dropped->pane = state_->queue.front().pane;
         dropped->epoch = state_->queue.front().epoch;

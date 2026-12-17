@@ -86,7 +86,7 @@ public:
             POINT p{pt.x, pt.y};
             helper_->Drop(obj, &p, e);
         }
-        // On garde une référence : le Shell peut ré-entrer (boîtes de dialogue modales).
+        // Keep a reference: the Shell can re-enter (modal dialogs).
         AddRef();
         if (inner_ && e != DROPEFFECT_NONE) {
             ComPtr<IDropTarget> inner = std::move(inner_);

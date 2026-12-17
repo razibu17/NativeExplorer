@@ -2,10 +2,10 @@
 
 #include "Theme.h"
 
-// Notifications envoyées au parent via WM_NOTIFY (NMTABSTRIP).
-constexpr UINT TSN_SELECT = 1;  // index = onglet cliqué
-constexpr UINT TSN_CLOSE = 2;   // index = onglet à fermer
-constexpr UINT TSN_NEW = 3;     // bouton "+" ou double-clic dans la zone vide
+// Notifications sent to the parent via WM_NOTIFY (NMTABSTRIP).
+constexpr UINT TSN_SELECT = 1;  // index = clicked tab
+constexpr UINT TSN_CLOSE = 2;   // index = tab to close
+constexpr UINT TSN_NEW = 3;     // "+" button or double-click in the empty area
 
 struct NMTABSTRIP {
     NMHDR hdr;

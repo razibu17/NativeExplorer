@@ -225,7 +225,7 @@ void TabStrip::Paint(HDC hdc) {
     HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
     SetBkMode(hdc, TRANSPARENT);
 
-    // Ligne de séparation en bas (interrompue sous l'onglet actif).
+    // Separator line at the bottom (interrupted under the active tab).
     RECT bottom{0, rc.bottom - 1, rc.right, rc.bottom};
     FillRect(hdc, &bottom, theme::Brush(pal.border));
 

@@ -15,9 +15,18 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "040c04b0"
+        BLOCK "040904b0"
         BEGIN
             VALUE "FileDescription", "Native Explorer"
+            VALUE "FileVersion", APP_VERSION_STR
+            VALUE "InternalName", "NativeExplorer"
+            VALUE "OriginalFilename", "NativeExplorer.exe"
+            VALUE "ProductName", "Native Explorer"
+            VALUE "ProductVersion", APP_VERSION_STR
+        END
+        BLOCK "040c04b0"
+        BEGIN
+            VALUE "FileDescription", "Native Explorer (explorateur de fichiers)"
             VALUE "FileVersion", APP_VERSION_STR
             VALUE "InternalName", "NativeExplorer"
             VALUE "OriginalFilename", "NativeExplorer.exe"
@@ -27,11 +36,101 @@ BEGIN
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x40c, 1200
+        VALUE "Translation", 0x409, 1200, 0x40c, 1200
     END
 END
 
+// English menu (default). The French translation is IDR_MAINMENU_FR, with the same command ids.
 IDR_MAINMENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "New tab\tCtrl+T", IDM_NEW_TAB
+        MENUITEM "Close tab\tCtrl+W", IDM_CLOSE_TAB
+        MENUITEM "Next tab\tCtrl+Tab", IDM_NEXT_TAB
+        MENUITEM "Previous tab\tCtrl+Shift+Tab", IDM_PREV_TAB
+        MENUITEM SEPARATOR
+        MENUITEM "New folder\tCtrl+Shift+N", IDM_NEW_FOLDER
+        MENUITEM "Open terminal here", IDM_OPEN_TERMINAL
+        MENUITEM SEPARATOR
+        MENUITEM "Exit", IDM_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "Undo\tCtrl+Z", IDM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cut\tCtrl+X", IDM_CUT
+        MENUITEM "Copy\tCtrl+C", IDM_COPY
+        MENUITEM "Paste\tCtrl+V", IDM_PASTE
+        MENUITEM "Copy path\tCtrl+Shift+C", IDM_COPY_PATH
+        MENUITEM SEPARATOR
+        MENUITEM "Copy to the other pane\tF6", IDM_COPY_OTHER
+        MENUITEM "Move to the other pane\tShift+F6", IDM_MOVE_OTHER
+        MENUITEM SEPARATOR
+        MENUITEM "Rename\tF2", IDM_RENAME
+        MENUITEM "Delete\tDel", IDM_DELETE
+        MENUITEM "Delete permanently\tShift+Del", IDM_DELETE_PERMANENT
+        MENUITEM SEPARATOR
+        MENUITEM "Select all\tCtrl+A", IDM_SELECT_ALL
+        MENUITEM "Properties\tAlt+Enter", IDM_PROPERTIES
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "Large icons\tCtrl+Shift+2", IDM_VIEW_LARGE
+        MENUITEM "Medium icons\tCtrl+Shift+3", IDM_VIEW_MEDIUM
+        MENUITEM "Small icons\tCtrl+Shift+4", IDM_VIEW_SMALL
+        MENUITEM "List\tCtrl+Shift+5", IDM_VIEW_LIST
+        MENUITEM "Details\tCtrl+Shift+6", IDM_VIEW_DETAILS
+        MENUITEM SEPARATOR
+        MENUITEM "Folder tree\tCtrl+Shift+E", IDM_TOGGLE_TREE
+        MENUITEM "Dual pane\tF9", IDM_TOGGLE_DUAL
+        MENUITEM "Preview pane\tAlt+P", IDM_TOGGLE_PREVIEW
+        MENUITEM "Hidden files\tCtrl+H", IDM_TOGGLE_HIDDEN
+        MENUITEM "Calculate folder sizes\tCtrl+Shift+S", IDM_FOLDER_SIZES
+        MENUITEM SEPARATOR
+        POPUP "Theme"
+        BEGIN
+            MENUITEM "System", IDM_THEME_SYSTEM
+            MENUITEM "Light", IDM_THEME_LIGHT
+            MENUITEM "Dark", IDM_THEME_DARK
+        END
+        POPUP "Language"
+        BEGIN
+            MENUITEM "Automatic (Windows language)", IDM_LANG_AUTO
+            MENUITEM "Français", IDM_LANG_FR
+            MENUITEM "English (US)", IDM_LANG_EN
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "Refresh\tF5", IDM_REFRESH
+    END
+    POPUP "&Go"
+    BEGIN
+        MENUITEM "Back\tAlt+Left", IDM_GO_BACK
+        MENUITEM "Forward\tAlt+Right", IDM_GO_FORWARD
+        MENUITEM "Parent folder\tAlt+Up", IDM_GO_UP
+        MENUITEM SEPARATOR
+        MENUITEM "Address bar\tCtrl+L", IDM_FOCUS_ADDRESS
+        MENUITEM "Search in folder\tCtrl+F", IDM_FOCUS_SEARCH
+        MENUITEM "Recursive search\tCtrl+Shift+F", IDM_SEARCH
+        MENUITEM "Regular expressions\tCtrl+Shift+R", IDM_TOGGLE_REGEX
+        MENUITEM SEPARATOR
+        MENUITEM "Left pane drive\tAlt+F1", IDM_DRIVE_LEFT
+        MENUITEM "Right pane drive\tAlt+F2", IDM_DRIVE_RIGHT
+        MENUITEM SEPARATOR
+        MENUITEM "Switch pane\tTab", IDM_SWITCH_PANE
+    END
+    POPUP "&?", HELP
+    BEGIN
+        MENUITEM "Keyboard shortcuts\tF1", IDM_HELP_SHORTCUTS
+        MENUITEM "Search syntax", IDM_HELP_SEARCH
+        MENUITEM SEPARATOR
+        MENUITEM "About Native Explorer", IDM_HELP_ABOUT
+        MENUITEM "Version", IDM_HELP_VERSION, GRAYED
+    END
+END
+
+// French menu (same command ids as the English one).
+IDR_MAINMENU_FR MENU
 BEGIN
     POPUP "&Fichier"
     BEGIN
@@ -83,6 +182,12 @@ BEGIN
             MENUITEM "Système", IDM_THEME_SYSTEM
             MENUITEM "Clair", IDM_THEME_LIGHT
             MENUITEM "Sombre", IDM_THEME_DARK
+        END
+        POPUP "Langue"
+        BEGIN
+            MENUITEM "Automatique (langue de Windows)", IDM_LANG_AUTO
+            MENUITEM "Français", IDM_LANG_FR
+            MENUITEM "English (US)", IDM_LANG_EN
         END
         MENUITEM SEPARATOR
         MENUITEM "Actualiser\tF5", IDM_REFRESH

@@ -14,12 +14,12 @@
 
 enum class ViewMode { Large = 0, Medium = 1, Small = 2, List = 3, Details = 4 };
 
-// Sélection mémorisée (par chemin) pour la restaurer après actualisation / changement d'onglet.
+// Remembered selection (by path), restored after a refresh / tab switch.
 struct SelState {
     std::vector<std::wstring> selected;
     std::wstring focused;
     int top = -1;
-    bool editFocused = false;  // lancer le renommage de l'élément ciblé (nouveau dossier)
+    bool editFocused = false;  // start renaming the targeted item (new folder)
 };
 
 struct Tab {
@@ -34,16 +34,16 @@ struct Tab {
     bool sortAsc = true;
     ViewMode view = ViewMode::Details;
 
-    std::uint64_t gen = 0;  // génération de la requête en cours : les résultats périmés sont ignorés
+    std::uint64_t gen = 0;  // generation of the pending request: stale results are ignored
     bool loading = false;
-    bool stale = false;     // le dossier a changé alors que l'onglet n'était pas affiché
+    bool stale = false;     // the folder changed while the tab was not displayed
     DWORD error = 0;
 
     bool searchMode = false;
     bool searching = false;
     bool searchRegex = false;
     std::wstring searchQuery;
-    std::wstring filterError;  // expression régulière invalide
+    std::wstring filterError;  // invalid regular expression
     std::shared_ptr<std::atomic<bool>> cancel;
     std::uint64_t searchFound = 0;
     std::uint64_t searchDirs = 0;
@@ -53,15 +53,15 @@ struct Tab {
     int fileCount = 0;
     std::uint64_t totalBytes = 0;
 
-    // Espace libre du volume (calculé pendant l'énumération, en arrière-plan).
+    // Free space of the volume (computed during enumeration, in the background).
     bool hasSpace = false;
     std::uint64_t freeBytes = 0;
     std::uint64_t diskBytes = 0;
 
-    // Tailles de dossiers calculées à la demande (clé : chemin en minuscules).
+    // Folder sizes computed on demand (key: lowercase path).
     struct DirSize {
         std::uint64_t bytes = 0;
-        int state = 0;  // voir FileItem::dirSizeState
+        int state = 0;  // see FileItem::dirSizeState
     };
     std::unordered_map<std::wstring, DirSize> dirSizes;
     std::uint64_t sizeGen = 0;
@@ -70,25 +70,25 @@ struct Tab {
     SelState saved;
     bool hasSaved = false;
 
-    // Navigation en cours de vérification (thread de résolution) : rien n'est modifié avant
-    // la réponse, les réponses périmées (navGen différent) sont ignorées.
+    // Navigation being checked (resolver thread): nothing changes before the
+    // answer; stale answers (different navGen) are ignored.
     std::uint64_t navGen = 0;
     bool navPending = false;
-    std::wstring navTarget;        // chemin demandé (affiché pendant la vérification)
-    bool navHistory = false;       // la requête en cours est un Précédent / Suivant
-    size_t navHistoryFirst = 0;    // premier index d'historique essayé par cette requête
+    std::wstring navTarget;        // requested path (shown while it is being checked)
+    bool navHistory = false;       // the pending request is a Back / Forward
+    size_t navHistoryFirst = 0;    // first history index tried by this request
     bool navBack = false;
     bool navAddHistory = false;
     std::wstring navSelect;
-    std::vector<size_t> navHistoryIndices;  // index d'historique de chaque candidat envoyé au thread
+    std::vector<size_t> navHistoryIndices;  // history index of each candidate sent to the thread
 };
 
-// Que faire si le chemin demandé est un fichier (et non un raccourci vers un dossier).
+// What to do when the requested path is a file (and not a shortcut to a folder).
 enum class NavFileMode { Open, Select };
 
 struct Pane {
     HWND list = nullptr;
-    HWND drives = nullptr;  // liste déroulante des lecteurs
+    HWND drives = nullptr;  // drive dropdown
     TabStrip tabs;
     std::vector<std::unique_ptr<Tab>> tabList;
     int active = 0;
@@ -98,13 +98,13 @@ struct Pane {
     int appliedView = -1;
     RECT rcTabs{};
     RECT rcList{};
-    // Vignettes (modes icônes) : liste d'images propre au volet, icônes système recopiées
-    // à la bonne taille + vignettes générées en arrière-plan.
+    // Thumbnails (icon views): per-pane image list, system icons copied
+    // at the right size + thumbnails generated in the background.
     HIMAGELIST thumbList = nullptr;
     int thumbSize = 0;
     std::uint32_t thumbEpoch = 0;
-    std::unordered_map<int, int> iconMap;            // index icône système -> index local
-    std::unordered_map<std::wstring, int> thumbMap;  // clé fichier -> index local, -1 aucune, -2 en cours
+    std::unordered_map<int, int> iconMap;            // system icon index -> local index
+    std::unordered_map<std::wstring, int> thumbMap;  // file key -> local index, -1 none, -2 pending
     Tab& Cur() { return *tabList[static_cast<size_t>(active)]; }
 };
 
@@ -138,21 +138,26 @@ private:
     void OnTimer(UINT_PTR id);
     void OnPaint();
 
-    // Construction / mise en page / thème
+    // Construction / layout / theme
     void CreateChildren();
     void CreatePane(int index);
     void Layout();
     void ApplyFonts();
     void ApplyTheme();
     void UpdateMenuChecks();
+    // GUI language: loads the matching menu and refreshes every visible text.
+    void ApplyLanguage();
+    std::vector<std::pair<HWND, S>> ToolTips() const;
+    void UpdateSearchCue();
+    std::wstring UndoText(const UndoRecord& record) const;
     int Scale(int v) const { return DpiScale(hwnd_, v); }
     Splitter SplitterAt(POINT pt) const;
 
-    // Réglages
+    // Settings
     void LoadSettings();
     void SaveSettings();
 
-    // Volets et onglets
+    // Panes and tabs
     Pane& ActivePane() { return panes_[activePane_]; }
     Tab& ActiveTab() { return ActivePane().Cur(); }
     int OtherPaneIndex() const { return activePane_ == 0 ? 1 : 0; }
@@ -190,7 +195,7 @@ private:
     void UpdateNavButtons();
     void UpdateWatches();
 
-    // Liste
+    // List
     void InitList(HWND list);
     void ApplyView(int paneIndex);
     void EnsureColumns(int paneIndex);
@@ -211,7 +216,7 @@ private:
     void SetView(ViewMode mode);
     void SetTreeVisible(bool visible);
 
-    // Vignettes
+    // Thumbnails
     bool UsesThumbnails(int paneIndex) const;
     void EnsureThumbList(int paneIndex, int size);
     void ResetThumbs(int paneIndex);
@@ -220,7 +225,7 @@ private:
     int IconFor(int paneIndex, int systemIndex);
     void OnThumbDone(LPARAM lParam);
 
-    // Recherche
+    // Search
     void OnSearchTextChanged();
     void StartSearch(int paneIndex, Tab& tab, const std::wstring& query);
     void CancelSearch(Tab& tab);
@@ -231,7 +236,7 @@ private:
     void SetRegex(bool on);
     void SetSearchBoxText(const std::wstring& text);
 
-    // Arborescence
+    // Tree
     void InitTree();
     HTREEITEM AddTreeItem(HTREEITEM parent, const std::wstring& title, const std::wstring& path, bool hasChildren,
                           int kind, int icon, HTREEITEM insertAfter = TVI_LAST);
@@ -258,7 +263,7 @@ private:
     void PushUndo(UndoRecord record);
     void UndoLast();
 
-    // Lecteurs
+    // Drives
     void RefreshDrives();
     void OnDrivesDone(LPARAM lParam);
     void RebuildDriveCombos();
@@ -270,13 +275,13 @@ private:
     bool OnDriveDrawItem(const DRAWITEMSTRUCT* dis);
     void FlashStatus(const std::wstring& text);
 
-    // Tailles de dossiers
+    // Folder sizes
     void StartDirSizes(int paneIndex, Tab& tab, const std::vector<std::wstring>& dirs);
     void CancelDirSizes(Tab& tab);
     void OnDirSizeDone(LPARAM lParam);
     void ApplyDirSizes(Tab& tab);
 
-    // Aide
+    // Help
     void ShowHelp(int id);
     void BeginDrag(int paneIndex, bool rightButton);
 
@@ -308,8 +313,9 @@ private:
     bool iconFontOk_ = false;
     HIMAGELIST smallImages_ = nullptr;
 
-    // Réglages
+    // Settings
     ThemeMode themeMode_ = ThemeMode::System;
+    LangSetting langSetting_ = LangSetting::Auto;
     bool dark_ = false;
     const Palette* pal_ = nullptr;
     bool dual_ = false;
@@ -318,14 +324,14 @@ private:
     bool recursive_ = false;
     bool regex_ = false;
     ViewMode defaultView_ = ViewMode::Details;
-    int treeWidth_ = 240;     // en pixels logiques (96 dpi)
-    int previewWidth_ = 320;  // idem
-    int paneRatio_ = 500;     // part du volet gauche, en millièmes
+    int treeWidth_ = 240;     // in logical pixels (96 dpi)
+    int previewWidth_ = 320;  // same
+    int paneRatio_ = 500;     // left pane share, in thousandths
     std::vector<std::wstring> savedTabs_[2];
     int savedActive_[2] = {0, 0};
     std::wstring startPath_;
 
-    // État
+    // State
     std::uint64_t nextTabId_ = 1;
     std::uint64_t nextGen_ = 1;
     bool suppressSearchChange_ = false;
@@ -347,22 +353,22 @@ private:
     ULONG notifyId_ = 0;
     std::vector<std::wstring> watched_;
     HTREEITEM pendingTreeNav_ = nullptr;
-    HWND lastFocus_ = nullptr;
-    bool closePrompt_ = false;  // question « fermer à la fin des opérations ? » affichée  // contrôle à remettre au premier plan quand la fenêtre est réactivée
+    HWND lastFocus_ = nullptr;  // control to refocus when the window is reactivated
+    bool closePrompt_ = false;  // "close when the operations finish?" prompt is open
     std::uint64_t nextNavGen_ = 1;
     std::uint64_t nextTreeNodeId_ = 1;
-    std::unordered_map<std::uint64_t, HTREEITEM> treeItems_;  // id de nœud -> élément (réponses asynchrones)
-    std::wstring treeSyncTarget_;  // dossier à sélectionner dans l'arbre dès que ses parents sont chargés
+    std::unordered_map<std::uint64_t, HTREEITEM> treeItems_;  // node id -> item (asynchronous answers)
+    std::wstring treeSyncTarget_;  // folder to select in the tree as soon as its parents are loaded
 
-    // Opérations de fichiers en arrière-plan
+    // Background file operations
     FileOpManager fileOps_;
     bool closeWhenIdle_ = false;
     std::deque<UndoRecord> undo_;
 
-    // Lecteurs
+    // Drives
     std::vector<DriveInfo> drives_;
     std::uint64_t drivesGen_ = 0;
-    bool drivesDirty_ = false;  // liste reçue pendant qu'une liste déroulante était ouverte
+    bool drivesDirty_ = false;  // list received while a dropdown was open
     int pendingDrivePane_ = -1;
-    std::wstring flash_;        // message temporaire de la barre d'état
+    std::wstring flash_;        // temporary status bar message
 };

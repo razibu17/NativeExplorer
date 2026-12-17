@@ -4,7 +4,7 @@
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies.
-The user interface is in **French**.
+The user interface is available in **English (US)** and **French**; see [Language](#language).
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)
 ![Language](https://img.shields.io/badge/C%2B%2B-20-blue)
@@ -19,14 +19,15 @@ The user interface is in **French**.
 4. [Search and filter syntax](#search-and-filter-syntax)
 5. [Undo (Ctrl+Z)](#undo-ctrlz)
 6. [Folder sizes and free space](#folder-sizes-and-free-space)
-7. [Keyboard shortcuts](#keyboard-shortcuts)
-8. [Building](#building)
-9. [Running](#running)
-10. [Tests](#tests)
-11. [Project structure](#project-structure)
-12. [Settings](#settings)
-13. [Security notes](#security-notes)
-14. [Known limitations and roadmap](#known-limitations-and-roadmap)
+7. [Language](#language)
+8. [Keyboard shortcuts](#keyboard-shortcuts)
+9. [Building](#building)
+10. [Running](#running)
+11. [Tests](#tests)
+12. [Project structure](#project-structure)
+13. [Settings](#settings)
+14. [Security notes](#security-notes)
+15. [Known limitations and roadmap](#known-limitations-and-roadmap)
 
 ---
 
@@ -37,18 +38,19 @@ The user interface is in **French**.
 | **Tabs** | Up to 32 tabs per pane. Tabs are restored at the next start. Middle-click a folder to open it in a new tab. |
 | **Dual pane** | Two independent panes (F9), each with its own tabs and drive selector. F6 / Shift+F6 copy or move to the other pane. |
 | **Drive selector** | A dropdown at the left of each pane's tab row lists every drive with its icon, label and free space. Alt+F1 / Alt+F2 open it. |
-| **Folder tree** | Favorites (personal folders) and "Ce PC". The tree follows the current folder and updates when a USB drive is plugged in or removed. |
+| **Folder tree** | Favorites (personal folders) and "This PC". The tree follows the current folder and updates when a USB drive is plugged in or removed. |
 | **Views** | Large icons and medium icons (both with thumbnails), small icons, list, details. Ctrl+mouse wheel switches view. |
 | **Preview pane** | Alt+P. Shows images, text and source files, plus the Shell preview handlers (PDF, Office…), which run **out of process**. |
-| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes, `ext:` and `taille:` filters. |
+| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes, `ext:` and `size:` filters. |
 | **Background navigation** | Opening a folder, Back/Forward, restored tabs, shortcuts and the tree are checked and loaded on background threads. An unreachable network share never freezes the window. |
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
 | **Undo** | Ctrl+Z undoes the last copy, move, rename or Recycle Bin deletion. |
-| **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculer la taille" in the context menu). |
+| **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculate size" in the context menu). |
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
-| **Shell integration** | The full Windows context menu ("Envoyer vers", "Nouveau", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
+| **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
 | **Themes** | System, light or dark, including a dark menu bar, dark scroll bars and dark list headers. |
+| **Language** | English (US) or French. Follows the Windows display language by default; *View → Language* switches it instantly, without a restart. |
 | **Help** | The **?** menu at the top right lists keyboard shortcuts, search syntax, an About box and the version number. F1 shows the shortcuts. |
 
 ---
@@ -57,17 +59,17 @@ The user interface is in **French**.
 
 All copy, move, delete and paste operations go through `IFileOperation`, the same copy engine as Windows Explorer. Since this version they run **on a background thread** (`src/FileOps.cpp`):
 
-- **The window stays responsive.** While files are copied or moved you can keep browsing, searching, switching tabs or starting other operations. The status bar shows "N opération(s) en cours".
+- **The window stays responsive.** While files are copied or moved you can keep browsing, searching, switching tabs or starting other operations. The status bar shows "N operations in progress".
 - **You still get Windows' standard dialogs** for progress, pause, cancel, name conflicts (replace / skip / keep both) and elevation.
 - **Nothing is ever overwritten silently.** `FOF_NOCONFIRMATION` is never used, so conflicts always go to you.
 - **Operations are never cut short.**
   - Closing the window while an operation is running asks whether to close it *when the operations finish*. If you say yes, the window hides and the process exits only after the last operation completes. Killing a copy halfway would leave partial files.
   - While an operation runs, the app registers a shutdown block reason, so Windows warns you before logging off or shutting down.
 - **Cut/paste is safe.** After a cut/paste the clipboard is cleared **only if it still holds the same content**. If you copied something else during a long move, it is not wiped.
-- **Search results across folders.** A context menu on results from several folders shows Native Explorer's own menu (Ouvrir, Couper, Copier, Supprimer, Copier le chemin, Propriétés), which acts on **all** selected items. The Windows menu can only handle items from one folder and would silently act on a subset.
-- **Context-menu actions behave like the shortcuts.** "Copier", "Couper", "Coller" and "Supprimer" from the Windows context menu go through the same background, undoable code path as the keyboard shortcuts.
+- **Search results across folders.** A context menu on results from several folders shows Native Explorer's own menu (Open, Cut, Copy, Delete, Copy path, Properties), which acts on **all** selected items. The Windows menu can only handle items from one folder and would silently act on a subset.
+- **Context-menu actions behave like the shortcuts.** "Copy", "Cut", "Paste" and "Delete" from the Windows context menu go through the same background, undoable code path as the keyboard shortcuts.
 - **Drag and drop** is handed to the Windows Shell drop target, which also copies on its own thread and implements the "optimized move" protocol correctly.
-- **Navigation never freezes the window.** Every path is checked on a background thread before the window changes. That covers the folder you open, the address bar, Back/Forward, restored tabs, `.lnk` shortcuts and drive roots. Expanding a node in the tree also loads its subfolders in the background, with "Chargement…" shown meanwhile. An unreachable server takes about 20 seconds to time out, and during that time you can keep working. When the check finishes, a missing folder shows a message in the status bar, and a restored tab whose folder has gone is closed.
+- **Navigation never freezes the window.** Every path is checked on a background thread before the window changes. That covers the folder you open, the address bar, Back/Forward, restored tabs, `.lnk` shortcuts and drive roots. Expanding a node in the tree also loads its subfolders in the background, with "Loading…" shown meanwhile. An unreachable server takes about 20 seconds to time out, and during that time you can keep working. When the check finishes, a missing folder shows a message in the status bar, and a restored tab whose folder has gone is closed.
 - **No "Insert a disk" popups.** The process runs with `SEM_FAILCRITICALERRORS`, so touching an empty card reader or DVD drive simply fails instead of showing a system dialog.
 
 ---
@@ -77,12 +79,12 @@ All copy, move, delete and paste operations go through `IFileOperation`, the sam
 Each pane has a drive dropdown at the left of its tab row.
 
 - **Closed**, it shows the icon and letter of the drive the pane is currently on. On a UNC path (`\\server\share`) it shows `\\`.
-- **Open**, it lists every drive: icon, label (`Windows (C:)`, `\\nas\photo (W:)`) and free space (`285.20 Go libres sur 476.00 Go`). A drive without media shows "aucun support".
+- **Open**, it lists every drive: icon, label (`Windows (C:)`, `\\nas\photo (W:)`) and free space (`285.20 GB free of 476.00 GB`). A drive without media shows "no media".
 - **Picking a drive** opens its root in that pane.
   - With the dropdown closed, the arrow keys also work; navigation waits 300 ms so you can scroll through several drives.
   - A drive that is not ready shows a status-bar message instead of an error dialog.
 - **Network drives are never queried for free space or icons.** An unreachable server would otherwise freeze the list.
-- **The list refreshes** when the dropdown opens, which catches newly mapped network drives, and automatically when a USB stick or memory card is plugged in or removed. The tree's "Ce PC" node updates at the same time.
+- **The list refreshes** when the dropdown opens, which catches newly mapped network drives, and automatically when a USB stick or memory card is plugged in or removed. The tree's "This PC" node updates at the same time.
 - **Keyboard:** Alt+F1 opens the left pane's dropdown and Alt+F2 the right pane's. Alt+F2 switches dual-pane mode on if needed.
 
 ---
@@ -90,14 +92,14 @@ Each pane has a drive dropdown at the left of its tab row.
 ## Search and filter syntax
 
 The search box (Ctrl+F) filters the current folder as you type.
-- With **"Sous-dossiers"** turned on (Ctrl+Shift+F), the search walks the whole tree below the current folder in the background. It shows up to 50,000 results, with a "Dossier" column, and never follows junctions or symbolic links.
+- With **"Subfolders"** turned on (Ctrl+Shift+F), the search walks the whole tree below the current folder in the background. It shows up to 50,000 results, with a "Folder" column, and never follows junctions or symbolic links.
 - Esc stops a running search, then clears the box.
 
 ### Normal mode (wildcards)
 
 | Query | Matches |
 |---|---|
-| `rapport` | names *containing* "rapport". A query without wildcards is treated as `*rapport*`. |
+| `report` | names *containing* "report". A query without wildcards is treated as `*report*`. |
 | `*.pdf` | names ending in `.pdf` |
 | `photo??.jpg` | `?` matches exactly one character |
 | `*.jpg;*.png;*.heic` | any of several patterns, separated by `;` |
@@ -110,7 +112,7 @@ Start the query with a type prefix. It works in both normal and regex mode, in t
 
 | Query | Matches |
 |---|---|
-| `file:rapport` | **files** whose name contains "rapport" (folders are excluded) |
+| `file:report` | **files** whose name contains "report" (folders are excluded) |
 | `dir:photo*` | **folders** whose name starts with "photo" |
 | `dir:` | every folder (`file:` alone: every file) |
 | `file:*.jpg;*.png` | the prefix applies to the whole `;` list |
@@ -126,23 +128,24 @@ These options can go **anywhere** in the query, separated by spaces. You can com
 |---|---|
 | `ext:pdf` | files with the `.pdf` extension (case-insensitive) |
 | `ext:jpg,png,heic` | any of several extensions (`,` or `;`; `.jpg` and `*.jpg` are accepted too) |
-| `taille:>100Mo` | larger than 100 MB. Also `<`, `>=`, `<=` |
-| `taille:1Mo-1Go` | between 1 MB and 1 GB (inclusive) |
-| `taille:5Mo` | from 5 MB up to, but not including, 6 MB. A value in bytes (`taille:512`) is exact |
-| `taille:vide` | empty files (0 bytes) |
+| `size:>100MB` | larger than 100 MB. Also `<`, `>=`, `<=` |
+| `size:1MB-1GB` | between 1 MB and 1 GB (inclusive) |
+| `size:5MB` | from 5 MB up to, but not including, 6 MB. A value in bytes (`size:512`) is exact |
+| `size:empty` | empty files (0 bytes) |
 
-- **Alias:** `size:` works as well as `taille:`.
-- **Units:** `o`, `Ko`, `Mo`, `Go`, `To`, or `B`/`KB`/`MB`/`GB`/`TB`, with `k`/`m`/`g`/`t` as short forms. They are case-insensitive and base 1024, like the Size column. Decimals can use a comma or a point (`taille:>1,5Go`).
+- **French aliases:** `taille:` works as well as `size:`, and `vide` as well as `empty`.
+- **Units:** `B`, `KB`, `MB`, `GB`, `TB`, or the French `o`/`Ko`/`Mo`/`Go`/`To`, with `k`/`m`/`g`/`t` as short forms. They are case-insensitive and base 1024, like the Size column. Decimals can use a point or a comma (`size:>1.5GB`).
 - **Errors:** an invalid value is reported in the status bar.
 
 **Examples**
-- `rapport ext:pdf taille:>1Mo`: PDFs whose name contains "rapport" and that are larger than 1 MB
-- `ext:mp4,mkv taille:>1Go`: videos larger than 1 GB (with "Sous-dossiers", across the whole tree)
+- `report ext:pdf size:>1MB`: PDFs whose name contains "report" and that are larger than 1 MB
+- `ext:mp4,mkv size:>1GB`: videos larger than 1 GB (with "Subfolders", across the whole tree)
+- `rapport ext:pdf taille:>1Mo`: the same kind of query with the French aliases
 - `^IMG_ ext:jpg` in regex mode: JPEG files whose name starts with "IMG_"
 
 ### Regex mode
 
-Turn it on with the **`.*`** button next to "Sous-dossiers", or with Ctrl+Shift+R. The setting is remembered.
+Turn it on with the **`.*`** button next to "Subfolders", or with Ctrl+Shift+R. The setting is remembered.
 - Patterns are ECMAScript regular expressions (the `std::wregex` dialect), **case-insensitive**, searched *anywhere* in the file name. Use `^` and `$` to anchor them.
 
 | Regex | Matches |
@@ -153,14 +156,14 @@ Turn it on with the **`.*`** button next to "Sous-dossiers", or with Ctrl+Shift+
 | `\d{4}-\d{2}-\d{2}` | names containing a date such as `2026-12-17` |
 | `^[^.]+$` | names without an extension |
 
-- An invalid regex is reported in the status bar (for example "Expression régulière invalide : …"), and no search is started.
+- An invalid regex is reported in the status bar (for example "Invalid regular expression: …"), and no search is started.
 - Search tabs show regex queries as `🔍 /pattern/`.
 
 ---
 
 ## Undo (Ctrl+Z)
 
-The last 20 operations can be undone. The *Édition* menu shows what Ctrl+Z will undo, for example "Annuler le déplacement de 3 éléments".
+The last 20 operations can be undone. The *Edit* menu shows what Ctrl+Z will undo, for example "Undo move of 3 items".
 
 | Operation | How it is undone |
 |---|---|
@@ -180,12 +183,25 @@ Undo operations run in the background too.
 
 ## Folder sizes and free space
 
-- **Ctrl+Shift+S** (*Affichage → Calculer la taille des dossiers*) computes the size of every folder in the current view.
-- **"Calculer la taille"** in the context menu does the same for the selected folders.
-- While a size is being computed, the Size column shows `…`. A size such as `≥ 1.20 Go` means some subfolders could not be read (access denied).
+- **Ctrl+Shift+S** (*View → Calculate folder sizes*) computes the size of every folder in the current view.
+- **"Calculate size"** in the context menu does the same for the selected folders.
+- While a size is being computed, the Size column shows `…`. A size such as `≥ 1.20 GB` means some subfolders could not be read (access denied).
 - Sizes are kept when the folder is refreshed, and are cancelled when you navigate away.
 - When folders are selected, the status bar's selection total includes their computed sizes.
-- The status bar's right side shows the free space of the current volume ("Libre : … sur …"). It is computed in the background together with the folder listing.
+- The status bar's right side shows the free space of the current volume ("Free: … of …"). It is computed in the background together with the folder listing.
+
+---
+
+## Language
+
+The interface is available in **English (US)** and **French**.
+
+- **Default:** French when the Windows display language is French, English otherwise.
+- **Switching:** *View → Language* (*Affichage → Langue*) offers *Automatic (Windows language)*, *Français* and *English (US)*. The change applies immediately to menus, toolbar tooltips, column headers, the tree, the status bar, dialogs and help; no restart is needed. The choice is saved.
+- **Sizes** follow the language: `3.4 KB` in English, `3,4 Ko` in French.
+- **Search keywords** are accepted in both languages whatever the interface language (`file:`/`fichier:`, `dir:`/`dossier:`, `size:`/`taille:`, `empty`/`vide`, `MB`/`Mo`…).
+- **What stays in the Windows language:** everything Windows itself draws or names, such as the Shell context menu, copy progress and conflict dialogs, file type names ("File folder"), drive names ("Local Disk") and system error messages.
+- **For developers:** every interface string is in `src/Strings.inc`, one entry per string with its English text and its French translation (`NE_STR(Id, L"English", L"Français")`). The test suite checks that both texts exist and use the same `printf` specifiers.
 
 ---
 
@@ -268,9 +284,10 @@ NativeExplorer.exe /select,D:\a.txt  # opens the parent folder and selects the f
 ## Tests
 
 `tests\FileOpsTest.cpp` is an automated test suite. It runs the **real** file-operation code against real files:
-- copy, same-folder copy (automatic "- Copie" rename), move, Recycle Bin, and every undo path
+- copy, same-folder copy (automatic "- Copy" rename; Windows names it in its own language), move, Recycle Bin, and every undo path
 - SHA-256 checks of every file before and after each step
-- name matching (wildcards, `;` lists, regex, invalid regex)
+- name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
+- the interface string table (both languages present, matching format specifiers, size formatting)
 - folder-size computation and cancellation
 - the "move into the same folder" and "copy a folder into itself" guards
 
@@ -300,8 +317,9 @@ src/
   Preview.*           preview pane (images via WIC, text, out-of-process preview handlers)
   Thumbnails.*        background thumbnail loader
   TabStrip.*          custom-drawn tab strip
+  Lang.*, Strings.inc interface language (English / French) and the string table
   Theme.*             light/dark palettes, dark-mode helpers, dark menu bar
-  app.rc, resource.h  menus, accelerators, icon, IDs, version (APP_VERSION_* in resource.h)
+  app.rc, resource.h  menus (English and French), accelerators, icon, IDs, version (APP_VERSION_* in resource.h)
   app.manifest        PerMonitorV2 DPI, long paths, Common Controls 6
 tests/
   FileOpsTest.cpp     automated file-operation test suite
@@ -315,7 +333,7 @@ Background work never touches the UI from another thread. Directory listing, sea
 ## Settings
 
 Settings are stored per user in `HKEY_CURRENT_USER\Software\NativeExplorer`:
-- theme, dual pane, tree, preview, hidden files, recursive search, regex mode
+- theme, language, dual pane, tree, preview, hidden files, recursive search, regex mode
 - default view and splitter positions
 - open tabs and window placement
 
@@ -328,7 +346,7 @@ Delete the key to reset everything.
 - **DLL loading:** DLLs are loaded from System32 only (`SetDefaultDllDirectories`).
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
 - **Mark-of-the-Web:** files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
-- **"Ouvrir le terminal ici"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
+- **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
 - **Renaming** rejects names containing path separators or reserved characters, so a rename can never move a file somewhere else.
 
 ---
@@ -340,7 +358,7 @@ Delete the key to reset everything.
 - A permanent delete (Shift+Del) cannot be undone. That is by design.
 
 **Ideas for future versions**
-- "Copier avec vérification": compare SHA-256 hashes after copying, for backups.
+- "Copy with verification": compare SHA-256 hashes after copying, for backups.
 - Jump to the nearest existing parent when the current folder disappears (USB drive removed).
 - Remember the last folder per drive and per pane.
 - Swap panes (Ctrl+U), open the same folder in the other pane, compare and synchronize folders.

@@ -45,10 +45,10 @@ std::vector<BYTE> ItemPidl(IShellItem* item) {
     return out;
 }
 
-// Codes de succès du moteur de copie qui signifient « l'élément a réellement été traité ».
-// Exclus volontairement : COPYENGINE_S_USER_IGNORED (élément ignoré) et COPYENGINE_S_MERGE
-// (dossier fusionné dans un dossier existant : annuler mettrait à la corbeille ou déplacerait
-// aussi le contenu qui s'y trouvait AVANT l'opération).
+// Copy engine success codes that mean "the item was really processed".
+// Intentionally excluded: COPYENGINE_S_USER_IGNORED (item skipped) and COPYENGINE_S_MERGE
+// (folder merged into an existing folder: undoing would also recycle or move
+// the content that was there BEFORE the operation).
 bool Processed(HRESULT hr) {
     return hr == S_OK || hr == COPYENGINE_S_YES || hr == COPYENGINE_S_DONT_PROCESS_CHILDREN ||
            hr == COPYENGINE_S_KEEP_BOTH || hr == COPYENGINE_S_COLLISIONRESOLVED;
@@ -58,12 +58,8 @@ bool Exists(const std::wstring& path) {
     return !path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-std::wstring CountText(size_t n) {
-    return std::to_wstring(n) + (n > 1 ? L" éléments" : L" élément");
-}
-
-// Enregistre le résultat de chaque élément de premier niveau (pas les fichiers contenus dans
-// les dossiers copiés) : c'est ce qui permet d'annuler précisément l'opération.
+// Records the result of each top-level item (not the files inside copied
+// folders): this is what makes it possible to undo the operation precisely.
 class ProgressSink final : public IFileOperationProgressSink {
 public:
     ProgressSink(FileOpResult* result, const std::vector<std::wstring>& topLevel) : result_(result) {
@@ -108,8 +104,8 @@ public:
         const std::wstring src = ItemPath(item);
         TRACE(L"    PostMove hr=%08X top=%d src=%s created=%s\n", (unsigned)hr, IsTop(src), src.c_str(),
               ItemPath(created).c_str());
-        // Entre volumes, un dossier est signalé COPYENGINE_S_NOT_HANDLED AVANT le déplacement de
-        // son contenu : on ne fait que noter le candidat, vérifié une fois l'opération terminée.
+        // Across volumes, a folder is reported COPYENGINE_S_NOT_HANDLED BEFORE its content is
+        // moved: the candidate is only noted here, and checked once the operation is complete.
         if ((Processed(hr) || hr == COPYENGINE_S_NOT_HANDLED) && IsTop(src)) {
             candidates_.push_back({Op::Move, src, ItemPath(created), {}});
         }
@@ -118,7 +114,7 @@ public:
     STDMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
     STDMETHODIMP PostCopyItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR, HRESULT hr,
                               IShellItem* created) override {
-        // Un élément ignoré ou fusionné ne doit surtout pas être mis à la corbeille lors d'une annulation.
+        // A skipped or merged item must never be sent to the Recycle Bin by an undo.
         TRACE(L"    PostCopy hr=%08X created=%s\n", (unsigned)hr, ItemPath(created).c_str());
         if (Processed(hr) && IsTop(ItemPath(item))) {
             candidates_.push_back({Op::Copy, ItemPath(item), ItemPath(created), {}});
@@ -131,7 +127,7 @@ public:
         TRACE(L"    PostDelete hr=%08X top=%d src=%s created=%p\n", (unsigned)hr, IsTop(src), src.c_str(),
               (void*)created);
         if (SUCCEEDED(hr) && IsTop(src)) {
-            // created = l'élément dans la Corbeille (absent pour une suppression définitive).
+            // created = the item in the Recycle Bin (absent for a permanent delete).
             candidates_.push_back({Op::Delete, src, {}, created ? ItemPidl(created) : std::vector<BYTE>{}});
         }
         return S_OK;
@@ -145,8 +141,8 @@ public:
     STDMETHODIMP PauseTimer() override { return S_OK; }
     STDMETHODIMP ResumeTimer() override { return S_OK; }
 
-    // À appeler après PerformOperations : ne garde que ce que le système de fichiers confirme.
-    // Annuler une opération ne doit jamais s'appuyer sur un rapport de progression seul.
+    // Call after PerformOperations: keeps only what the file system confirms.
+    // Undoing an operation must never rely on a progress report alone.
     void Finalize() {
         for (const auto& c : candidates_) {
             switch (c.op) {
@@ -228,9 +224,9 @@ void Run(FileOpResult& r) {
         r.hr = E_FAIL;
         return;
     }
-    // Pas de fenêtre propriétaire : elle appartient au thread UI, et un propriétaire sur un autre
-    // thread lierait les files d'entrée des deux threads (la fenêtre principale pourrait se figer).
-    // Pas de FOF_NOERRORUI ni FOF_NOCONFIRMATION : erreurs et conflits sont toujours montrés.
+    // No owner window: it belongs to the UI thread, and an owner on another thread
+    // would attach the input queues of both threads (the main window could freeze).
+    // No FOF_NOERRORUI or FOF_NOCONFIRMATION: errors and conflicts are always shown.
     DWORD flags = FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT;
     switch (req.kind) {
     case FileOpKind::Copy:
@@ -242,17 +238,17 @@ void Run(FileOpResult& r) {
     case FileOpKind::Recycle:
         flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
 #ifdef FILEOPS_TEST
-        flags |= FOF_NOCONFIRMATION;  // banc d'essai automatisé uniquement, jamais dans l'application
+        flags |= FOF_NOCONFIRMATION;  // automated test bench only, never in the application
 #endif
         break;
     case FileOpKind::Delete:
-        break;  // suppression définitive : la confirmation du Shell reste affichée
+        break;  // permanent delete: the Shell confirmation is still shown
     }
 
     std::vector<std::wstring> sources = req.sources;
     if (req.kind == FileOpKind::Copy || req.kind == FileOpKind::Move) {
         sources = FilterSources(req.kind, req.sources, req.destDir);
-        // Copier dans le même dossier : créer "… - Copie" au lieu d'un conflit.
+        // Copying into the same folder: create "… - Copy" instead of a conflict.
         bool sameDir = req.kind == FileOpKind::Copy && !sources.empty();
         for (const auto& s : sources) {
             if (!EqualsPath(ParentPath(s), req.destDir)) {
@@ -271,7 +267,7 @@ void Run(FileOpResult& r) {
     if (req.kind == FileOpKind::MoveBack || req.kind == FileOpKind::Restore) {
         for (const auto& it : req.items) {
             if (GetFileAttributesW(it.destDir.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                SHCreateDirectoryExW(nullptr, it.destDir.c_str(), nullptr);  // dossier d'origine supprimé depuis
+                SHCreateDirectoryExW(nullptr, it.destDir.c_str(), nullptr);  // original folder deleted since
             }
             ComPtr<IShellItem> dest;
             if (FAILED(SHCreateItemFromParsingName(it.destDir.c_str(), nullptr, IID_PPV_ARGS(dest.Put()))) || !dest) {
@@ -368,15 +364,15 @@ void Run(FileOpResult& r) {
     switch (req.kind) {
     case FileOpKind::Copy:
         u.type = UndoType::RecycleCreated;
-        u.label = L"la copie de " + CountText(u.items.size());
+        u.label = UndoLabel::Copy;
         break;
     case FileOpKind::Move:
         u.type = UndoType::MoveBack;
-        u.label = L"le déplacement de " + CountText(u.items.size());
+        u.label = UndoLabel::Move;
         break;
     case FileOpKind::Recycle:
         u.type = UndoType::Restore;
-        u.label = L"la suppression de " + CountText(u.items.size());
+        u.label = UndoLabel::Delete;
         break;
     default:
         u = UndoRecord{};
@@ -391,7 +387,7 @@ unsigned __stdcall Worker(void* p) {
     if (SUCCEEDED(co)) {
         CoUninitialize();
     }
-    // La fenêtre n'est jamais détruite tant qu'une opération est en cours (voir WM_CLOSE).
+    // The window is never destroyed while an operation is running (see WM_CLOSE).
     if (PostMessageW(job->hwnd, WM_FILEOP_DONE, 0, reinterpret_cast<LPARAM>(job->result.get()))) {
         job->result.release();
     }
@@ -405,10 +401,10 @@ std::vector<std::wstring> FilterSources(FileOpKind kind, const std::vector<std::
     std::vector<std::wstring> out;
     for (const auto& s : sources) {
         if (kind == FileOpKind::Move && EqualsPath(ParentPath(s), destDir)) {
-            continue;  // déplacer vers son propre dossier : rien à faire
+            continue;  // moving into its own folder: nothing to do
         }
         if ((kind == FileOpKind::Copy || kind == FileOpKind::Move) && IsSameOrInside(s, destDir)) {
-            continue;  // un dossier ne peut pas être copié dans lui-même
+            continue;  // a folder cannot be copied into itself
         }
         out.push_back(s);
     }

@@ -8,7 +8,7 @@
 
 namespace {
 constexpr wchar_t kPreviewClass[] = L"NativeExplorerPreview";
-constexpr UINT kMaxImageSide = 2048;  // borne la mémoire allouée (8000x8000x4 = 256 Mo auparavant)
+constexpr UINT kMaxImageSide = 2048;  // caps the allocated memory (previously 8000x8000x4 = 256 MB)
 constexpr LONGLONG kMaxTextBytes = 512 * 1024;
 
 bool GetPreviewClsid(const std::wstring& path, CLSID* clsid) {
@@ -214,7 +214,7 @@ void PreviewHost::Paint(HDC hdc, const RECT& rc) {
         const int y = (rc.bottom - dh) / 2;
         HDC mem = CreateCompatibleDC(hdc);
         HGDIOBJ old = SelectObject(mem, bitmap_);
-        // Pixels prémultipliés (PBGRA) : AlphaBlend gère la transparence des PNG/ICO.
+        // Premultiplied pixels (PBGRA): AlphaBlend handles PNG/ICO transparency.
         BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
         SetStretchBltMode(hdc, HALFTONE);
         if (!GdiAlphaBlend(hdc, x, y, dw, dh, mem, 0, 0, bm.bmWidth, bm.bmHeight, bf)) {
@@ -259,7 +259,7 @@ void PreviewHost::UnloadHandler() {
 void PreviewHost::Clear() {
     UnloadHandler();
     current_.clear();
-    message_ = L"Sélectionnez un fichier pour l'aperçu";
+    message_ = T(S::PreviewSelect);
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -270,23 +270,23 @@ void PreviewHost::ShowPath(const std::wstring& path, bool isDir) {
     UnloadHandler();
     current_ = path;
     if (path.empty()) {
-        message_ = L"Sélectionnez un fichier pour l'aperçu";
+        message_ = T(S::PreviewSelect);
         InvalidateRect(hwnd_, nullptr, TRUE);
         return;
     }
     if (isDir) {
-        message_ = FileNameOf(path) + L"\n\nDossier";
+        message_ = FileNameOf(path) + L"\n\n" + T(S::PreviewFolder);
         InvalidateRect(hwnd_, nullptr, TRUE);
         return;
     }
-    // Sécurité : pas de gestionnaire d'aperçu tiers pour les fichiers marqués "Internet"
-    // (même politique que l'Explorateur, cf. fuites NTLM via le volet d'aperçu).
+    // Security: no third-party preview handler for files marked "Internet"
+    // (same policy as Explorer, cf. NTLM leaks through the preview pane).
     const bool untrusted = IsFromInternetZone(path);
     if ((!untrusted && TryShellPreview(path)) || TryImage(path) || TryText(path)) {
         InvalidateRect(hwnd_, nullptr, TRUE);
         return;
     }
-    message_ = untrusted ? L"Aperçu désactivé : fichier provenant d'Internet" : L"Pas d'aperçu pour ce type de fichier";
+    message_ = untrusted ? T(S::PreviewInternet) : T(S::PreviewNone);
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -295,9 +295,9 @@ bool PreviewHost::TryShellPreview(const std::wstring& path) {
     if (!GetPreviewClsid(path, &clsid)) {
         return false;
     }
-    // Sécurité/stabilité : les gestionnaires d'aperçu analysent des fichiers non fiables.
-    // Comme l'Explorateur, on les exécute hors processus (prevhost.exe) et jamais in-process :
-    // un plantage ou une faille du gestionnaire ne compromet pas l'application.
+    // Security/stability: preview handlers parse untrusted files.
+    // Like Explorer, they run out of process (prevhost.exe) and never in-process:
+    // a crash or a vulnerability in the handler does not compromise the application.
     ComPtr<IPreviewHandler> handler;
     if (FAILED(CoCreateInstance(clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(handler.Put()))) || !handler) {
         return false;
@@ -429,8 +429,8 @@ bool PreviewHost::TryText(const std::wstring& path) {
     }
     if (size.QuadPart > kMaxTextBytes) {
         CloseHandle(file);
-        message_ = L"Fichier trop volumineux pour l'aperçu texte";
-        return true;  // le message sera affiché
+        message_ = T(S::PreviewTooLarge);
+        return true;  // the message will be shown
     }
     std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
     DWORD read = 0;
@@ -444,7 +444,7 @@ bool PreviewHost::TryText(const std::wstring& path) {
     std::wstring text;
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
         static_cast<unsigned char>(bytes[1]) == 0xFE) {
-        // UTF-16 LE avec BOM
+        // UTF-16 LE with BOM
         text.assign(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
     } else {
         size_t offset = 0;
@@ -453,7 +453,7 @@ bool PreviewHost::TryText(const std::wstring& path) {
             offset = 3;
         }
         if (bytes.find('\0', offset) != std::string::npos) {
-            message_ = L"Fichier binaire";
+            message_ = T(S::PreviewBinary);
             return true;
         }
         const char* src = bytes.data() + offset;
@@ -469,7 +469,7 @@ bool PreviewHost::TryText(const std::wstring& path) {
             MultiByteToWideChar(cp, 0, src, srcLen, text.data(), wide);
         }
     }
-    // Le contrôle EDIT multiligne attend des fins de ligne CRLF.
+    // The multiline EDIT control expects CRLF line endings.
     std::wstring normalized;
     normalized.reserve(text.size() + text.size() / 32);
     for (size_t i = 0; i < text.size(); ++i) {

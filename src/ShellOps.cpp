@@ -13,9 +13,9 @@
 
 namespace {
 
-// --- Cache des icônes / types par extension -------------------------------------------------
+// --- Icon / type cache per extension -------------------------------------------------------
 SRWLOCK g_cacheLock = SRWLOCK_INIT;
-// Volontairement jamais détruit : des threads de travail peuvent encore l'utiliser à la sortie.
+// Intentionally never destroyed: worker threads may still use it at exit.
 auto* g_infoCache = new std::unordered_map<std::wstring, std::pair<int, std::wstring>>();
 
 bool NeedsPerFileIcon(const std::wstring& extLower) {
@@ -34,7 +34,7 @@ std::wstring Lower(std::wstring s) {
     return s;
 }
 
-// --- Menu contextuel actif (pour transmettre WM_INITMENUPOPUP etc.) -------------------------
+// --- Active context menu (to forward WM_INITMENUPOPUP etc.) -------------------------------
 IContextMenu2* g_cm2 = nullptr;
 IContextMenu3* g_cm3 = nullptr;
 
@@ -56,7 +56,7 @@ HIMAGELIST GetShellImageList(int shil) {
         return reinterpret_cast<HIMAGELIST>(
             SHGetFileInfoW(L"C:\\", 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
     }
-    // La liste système est un singleton du processus : on ne la libère jamais.
+    // The system image list is a process-wide singleton: it is never released.
     return reinterpret_cast<HIMAGELIST>(list);
 }
 
@@ -124,7 +124,7 @@ bool OpenPath(const std::wstring& path, bool isDir) {
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
     sei.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_DDEWAIT;
-    sei.lpVerb = isDir ? L"explore" : nullptr;  // nullptr = verbe par défaut (comme un double-clic dans l'Explorateur)
+    sei.lpVerb = isDir ? L"explore" : nullptr;  // nullptr = default verb (like a double-click in Explorer)
     sei.lpFile = path.c_str();
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) {
@@ -186,8 +186,8 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
         if (paths.empty()) {
             return result;
         }
-        // Les éléments d'un résultat de recherche peuvent venir de dossiers différents :
-        // IShellFolder::GetUIObjectOf exige un parent commun, on garde ceux du premier élément.
+        // Items of a search result can come from different folders:
+        // IShellFolder::GetUIObjectOf requires a common parent, so those of the first item are kept.
         folderDir = ParentPath(paths[0]);
         if (folderDir.empty()) {
             return result;
@@ -267,8 +267,8 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
                     } else {
                         verb[0] = 0;
                     }
-                    // Ces verbes sont traités par l'application : opérations en arrière-plan,
-                    // annulables (Ctrl+Z) et appliquées à TOUS les éléments sélectionnés.
+                    // These verbs are handled by the application: background operations,
+                    // undoable (Ctrl+Z) and applied to ALL selected items.
                     static const wchar_t* kOwnVerbs[] = {L"rename", L"copy", L"cut", L"paste", L"delete"};
                     const wchar_t* own = nullptr;
                     for (const wchar_t* v : kOwnVerbs) {
@@ -338,7 +338,7 @@ bool CreateNewFolder(const std::wstring& parent, std::wstring* createdPath) {
         return false;
     }
     for (int i = 0; i < 100; ++i) {
-        std::wstring name = (i == 0) ? L"Nouveau dossier" : (L"Nouveau dossier (" + std::to_wstring(i + 1) + L")");
+        std::wstring name = (i == 0) ? std::wstring(T(S::NewFolder)) : Fmt(S::NewFolderNumberedFmt, i + 1);
         std::wstring path = JoinPath(parent, name);
         if (CreateDirectoryW(path.c_str(), nullptr)) {
             SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path.c_str(), nullptr);
@@ -355,8 +355,8 @@ bool CreateNewFolder(const std::wstring& parent, std::wstring* createdPath) {
 }
 
 bool CopyPathsToClipboard(HWND hwnd, const std::vector<std::wstring>& paths, bool cut) {
-    // OpenClipboard(nullptr) + EmptyClipboard rend le presse-papiers sans propriétaire
-    // et fait échouer SetClipboardData : il faut une fenêtre propriétaire.
+    // OpenClipboard(nullptr) + EmptyClipboard leaves the clipboard without an owner
+    // and makes SetClipboardData fail: an owner window is required.
     if (paths.empty() || !OpenClipboard(hwnd)) {
         return false;
     }
@@ -438,10 +438,10 @@ void OpenTerminalHere(const std::wstring& dir) {
     if (dir.empty()) {
         return;
     }
-    // Sécurité : on ne passe JAMAIS le chemin dans la ligne de commande (un nom de dossier
-    // contenant ';' ou '"' pourrait injecter des commandes dans wt.exe), et on lance les
-    // exécutables par chemin absolu (sinon un "wt.exe"/"cmd.exe" piégé dans le dossier courant
-    // pourrait être exécuté). Le dossier est transmis uniquement comme répertoire de travail.
+    // Security: the path is NEVER passed on the command line (a folder name containing
+    // ';' or '"' could inject commands into wt.exe), and executables are started by
+    // absolute path (otherwise a rogue "wt.exe"/"cmd.exe" in the current folder could
+    // run). The folder is passed only as the working directory.
     wchar_t wt[MAX_PATH]{};
     const DWORD n = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe", wt, MAX_PATH);
     if (n > 0 && n <= MAX_PATH && GetFileAttributesW(wt) != INVALID_FILE_ATTRIBUTES) {
@@ -487,13 +487,13 @@ std::vector<DriveInfo> QueryDrives() {
         info.type = GetDriveTypeW(d.c_str());
         const std::wstring letter = d.substr(0, 2);
         if (info.type == DRIVE_REMOTE || info.type == DRIVE_NO_ROOT_DIR) {
-            // Nom du partage lu localement (pas d'accès au serveur).
+            // Share name read locally (no access to the server).
             wchar_t remote[512]{};
             DWORD len = static_cast<DWORD>(std::size(remote));
             if (WNetGetConnectionW(letter.c_str(), remote, &len) == NO_ERROR && remote[0]) {
                 info.label = std::wstring(remote) + L" (" + letter + L")";
             } else {
-                info.label = L"Lecteur réseau (" + letter + L")";
+                info.label = Fmt(S::NetworkDriveFmt, letter.c_str());
             }
             SHSTOCKICONINFO sii{};
             sii.cbSize = sizeof(sii);
@@ -507,7 +507,7 @@ std::vector<DriveInfo> QueryDrives() {
                 info.totalBytes = total.QuadPart;
                 info.hasSpace = true;
             } else {
-                info.ready = false;  // pas de support (lecteur de cartes, DVD vide…)
+                info.ready = false;  // no media (card reader, empty DVD…)
             }
             SHFILEINFOW sfi{};
             if (SHGetFileInfoW(d.c_str(), 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME | SHGFI_SYSICONINDEX | SHGFI_SMALLICON)) {
@@ -538,7 +538,7 @@ void ComputeDirSize(const std::wstring& root, const std::atomic<bool>& cancel, s
                                     FIND_FIRST_EX_LARGE_FETCH);
         if (h == INVALID_HANDLE_VALUE) {
             if (GetLastError() != ERROR_FILE_NOT_FOUND) {
-                *incomplete = true;  // accès refusé, chemin trop long…
+                *incomplete = true;  // access denied, path too long…
             }
             continue;
         }
@@ -547,7 +547,7 @@ void ComputeDirSize(const std::wstring& root, const std::atomic<bool>& cancel, s
                 continue;
             }
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                // Jonctions / liens symboliques non suivis : pas de double comptage ni de boucle.
+                // Junctions / symbolic links are not followed: no double counting and no loops.
                 if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
                     stack.push_back(JoinPath(dir, fd.cFileName));
                 }
@@ -560,15 +560,15 @@ void ComputeDirSize(const std::wstring& root, const std::atomic<bool>& cancel, s
     }
 }
 
-// --- Filtre de noms --------------------------------------------------------------------------
+// --- Name filter -----------------------------------------------------------------------------
 
 struct NameMatcher::Impl {
     bool regex = false;
-    bool noPattern = false;  // préfixe de type seul (« dir: ») : tout élément du bon type
+    bool noPattern = false;  // type prefix alone ("dir:"): any item of the right type
     std::vector<std::wstring> patterns;
     std::wregex re;
-    std::vector<std::wstring> exts;  // « ext: » : extensions en minuscules, sans le point
-    bool hasSize = false;            // « taille: » : intervalle [minSize, maxSize] en octets
+    std::vector<std::wstring> exts;  // "ext:": lowercase extensions, without the dot
+    bool hasSize = false;            // "size:": range [minSize, maxSize] in bytes
     std::uint64_t minSize = 0;
     std::uint64_t maxSize = UINT64_MAX;
 };
@@ -582,7 +582,7 @@ std::wstring LowerCopy(std::wstring s) {
     return s;
 }
 
-// « 1,5Go » -> octets. *unit reçoit la taille de l'unité (1 pour les octets).
+// "1,5GB" -> bytes. *unit receives the size of the unit (1 for bytes).
 bool ParseSizeValue(const std::wstring& text, std::uint64_t* bytes, std::uint64_t* unit) {
     size_t i = 0;
     std::wstring number;
@@ -603,13 +603,13 @@ bool ParseSizeValue(const std::wstring& text, std::uint64_t* bytes, std::uint64_
                                  {L"m", 1ull << 20}, {L"mo", 1ull << 20}, {L"mb", 1ull << 20},
                                  {L"g", 1ull << 30}, {L"go", 1ull << 30}, {L"gb", 1ull << 30},
                                  {L"t", 1ull << 40}, {L"to", 1ull << 40}, {L"tb", 1ull << 40}};
-    // Analyse indépendante de la locale (wcstod attend une virgule en français).
+    // Locale-independent parsing (wcstod expects a comma in a French locale).
     double v = 0;
     double scale = 0;
     for (wchar_t c : number) {
         if (c == L'.') {
             if (scale != 0) {
-                return false;  // deux séparateurs décimaux
+                return false;  // two decimal separators
             }
             scale = 0.1;
         } else if (scale == 0) {
@@ -635,7 +635,7 @@ bool ParseSizeValue(const std::wstring& text, std::uint64_t* bytes, std::uint64_
     return false;
 }
 
-// Expression de « taille: » -> intervalle inclusif [lo, hi].
+// "size:" expression -> inclusive range [lo, hi].
 bool ParseSizeFilter(const std::wstring& expr, std::uint64_t* lo, std::uint64_t* hi) {
     const std::wstring e = LowerCopy(expr);
     std::uint64_t v = 0;
@@ -646,7 +646,7 @@ bool ParseSizeFilter(const std::wstring& expr, std::uint64_t* lo, std::uint64_t*
         return true;
     }
     const size_t dash = e.find(L'-');
-    if (dash != std::wstring::npos && dash > 0) {  // intervalle « 1Mo-10Mo »
+    if (dash != std::wstring::npos && dash > 0) {  // range "1MB-10MB"
         std::uint64_t a = 0;
         std::uint64_t b = 0;
         if (!ParseSizeValue(e.substr(0, dash), &a, &unit) || !ParseSizeValue(e.substr(dash + 1), &b, &unit) || a > b) {
@@ -671,7 +671,7 @@ bool ParseSizeFilter(const std::wstring& expr, std::uint64_t* lo, std::uint64_t*
     }
     if (e.rfind(L"<", 0) == 0 && parseAfter(1)) {
         if (v == 0) {
-            *lo = 1;  // « <0 » : rien
+            *lo = 1;  // "<0": nothing
             *hi = 0;
         } else {
             *hi = v - 1;
@@ -682,7 +682,7 @@ bool ParseSizeFilter(const std::wstring& expr, std::uint64_t* lo, std::uint64_t*
     if (!parseAfter(start)) {
         return false;
     }
-    // Valeur seule : « 5Mo » = de 5 Mo à moins de 6 Mo ; en octets, valeur exacte.
+    // Bare value: "5MB" = from 5 MB up to (not including) 6 MB; in bytes, the exact value.
     *lo = v;
     *hi = unit == 1 ? v : v + unit - 1;
     return true;
@@ -702,8 +702,8 @@ bool KeyIs(const std::wstring& token, const wchar_t* key, std::wstring* value) {
 NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::make_unique<Impl>()) {
     impl_->regex = regex;
     std::wstring q = query.substr(0, 200);
-    // Options « ext: » et « taille: » / « size: », n'importe où dans la requête (séparées par des
-    // espaces) : retirées de la requête, le reste est le motif de nom.
+    // "ext:" and "size:" / "taille:" options, anywhere in the query (separated by
+    // spaces): removed from the query; the rest is the name pattern.
     {
         std::wstring rest;
         size_t i = 0;
@@ -733,14 +733,14 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
                         s = e + 1;
                     }
                     if (impl_->exts.empty()) {
-                        error_ = L"Option ext: sans extension (exemple : ext:pdf ou ext:jpg,png)";
-                        empty_ = false;  // requête invalide : ne correspond à rien
+                        error_ = T(S::ErrExtEmpty);
+                        empty_ = false;  // invalid query: matches nothing
                         return;
                     }
                 } else if (KeyIs(token, L"taille:", &value) || KeyIs(token, L"size:", &value)) {
                     if (!ParseSizeFilter(value, &impl_->minSize, &impl_->maxSize)) {
-                        error_ = L"Taille invalide : « " + value + L" » (exemples : taille:>100Mo, taille:1Mo-1Go, taille:vide)";
-                        empty_ = false;  // requête invalide : ne correspond à rien
+                        error_ = Fmt(S::ErrSizeFmt, value.c_str());
+                        empty_ = false;  // invalid query: matches nothing
                         return;
                     }
                     impl_->hasSize = true;
@@ -751,7 +751,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
                 }
                 i = end;
                 while (i < q.size() && q[i] == L' ') {
-                    ++i;  // l'option et les espaces qui la suivent
+                    ++i;  // the option and the spaces that follow it
                 }
                 continue;
             }
@@ -764,8 +764,8 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
         q = rest;
     }
     const bool hasOptions = !impl_->exts.empty() || impl_->hasSize;
-    // Préfixe de type : « file: » / « fichier: » = fichiers seulement, « dir: » / « dossier: » =
-    // dossiers seulement (insensible à la casse, espaces autorisés après les deux-points).
+    // Type prefix: "file:" / "fichier:" = files only, "dir:" / "dossier:" = folders
+    // only (case-insensitive, spaces allowed after the colon).
     const size_t lead = q.find_first_not_of(L' ');
     if (lead != std::wstring::npos) {
         struct Prefix {
@@ -789,7 +789,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
     }
     empty_ = q.empty();
     if (empty_) {
-        empty_ = kind_ == Kind::Any && !hasOptions;  // « dir: » seul = tous les dossiers
+        empty_ = kind_ == Kind::Any && !hasOptions;  // "dir:" alone = all folders
         impl_->noPattern = true;
         return;
     }
@@ -799,7 +799,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
                                            std::regex_constants::optimize);
         } catch (const std::regex_error& e) {
             const std::string what = e.what();
-            error_ = L"Expression régulière invalide : " + std::wstring(what.begin(), what.end());
+            error_ = Fmt(S::ErrRegexFmt, std::wstring(what.begin(), what.end()).c_str());
         }
         return;
     }
@@ -821,7 +821,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
         }
         start = end + 1;
     }
-    impl_->noPattern = impl_->patterns.empty();  // « file: ; » : que des séparateurs
+    impl_->noPattern = impl_->patterns.empty();  // "file: ;": separators only
     empty_ = impl_->noPattern && kind_ == Kind::Any && !hasOptions;
 }
 
@@ -839,7 +839,7 @@ bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size) con
     }
     if (!impl_->exts.empty() || impl_->hasSize) {
         if (isDir) {
-            return false;  // extension et taille : fichiers seulement
+            return false;  // extension and size: files only
         }
         if (impl_->hasSize && (size < impl_->minSize || size > impl_->maxSize)) {
             return false;
@@ -862,7 +862,7 @@ bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size) con
         try {
             return std::regex_search(name, impl_->re);
         } catch (const std::regex_error&) {
-            return false;  // complexité excessive (motif pathologique)
+            return false;  // excessive complexity (pathological pattern)
         }
     }
     for (const auto& p : impl_->patterns) {
@@ -914,7 +914,7 @@ std::vector<FileItem> EnumerateDirectory(const std::wstring& path, bool showHidd
 
 void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showHidden, const std::atomic<bool>& cancel,
                 size_t maxResults, const std::function<void(std::vector<FileItem>&&)>& emit, SearchStats* stats) {
-    std::vector<std::wstring> stack;  // pile explicite : pas de récursion => pas de débordement de pile
+    std::vector<std::wstring> stack;  // explicit stack: no recursion => no stack overflow
     stack.push_back(root);
     std::vector<FileItem> batch;
     ULONGLONG lastEmit = GetTickCount64();
@@ -973,7 +973,7 @@ void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showH
         for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) {
             stack.push_back(std::move(*it));
         }
-        // Émet aussi des lots vides : ils servent à afficher la progression.
+        // Also emits empty batches: they are used to show progress.
         if (batch.size() >= 256 || GetTickCount64() - lastEmit > 150) {
             emit(std::move(batch));
             batch.clear();
@@ -1071,7 +1071,7 @@ HRESULT CreateDataObjectForPaths(HWND hwnd, const std::vector<std::wstring>& pat
         return hr;
     }
 
-    // Dossiers différents (résultats de recherche) : IDLists absolues relatives au Bureau.
+    // Different folders (search results): absolute IDLists relative to the Desktop.
     std::vector<PIDLIST_ABSOLUTE> abs;
     for (const auto& p : paths) {
         PIDLIST_ABSOLUTE pidl = nullptr;
@@ -1088,7 +1088,7 @@ HRESULT CreateDataObjectForPaths(HWND hwnd, const std::vector<std::wstring>& pat
         hr = SHCreateDataObject(nullptr, static_cast<UINT>(apidl.size()), apidl.data(), nullptr, IID_IDataObject,
                                 reinterpret_cast<void**>(out));
         if (SUCCEEDED(hr) && *out) {
-            // Ajoute CF_HDROP pour les applications qui n'acceptent que ce format.
+            // Adds CF_HDROP for applications that only accept that format.
             if (HGLOBAL hg = CreateHDrop(paths)) {
                 FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
                 STGMEDIUM med{};
@@ -1122,5 +1122,5 @@ bool IsFromInternetZone(const std::wstring& path) {
         return false;
     }
     const int zone = atoi(z + 7);
-    return zone >= 3;  // 3 = Internet, 4 = sites sensibles
+    return zone >= 3;  // 3 = Internet, 4 = restricted sites
 }

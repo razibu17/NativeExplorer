@@ -28,15 +28,15 @@ constexpr UINT_PTR kTimerDriveNav = 6;
 constexpr UINT_PTR kTimerFlash = 7;
 constexpr UINT_PTR kTimerDevice = 8;
 
-constexpr int kThumbLarge = 96;   // "Grandes icônes" (comme l'Explorateur)
-constexpr int kThumbMedium = 48;  // "Icônes moyennes"
+constexpr int kThumbLarge = 96;   // "Large icons" (like Explorer)
+constexpr int kThumbMedium = 48;  // "Medium icons"
 constexpr int kMaxThumbImages = 3000;
 
 constexpr UINT kCmdNewTab = 0x8001;
 constexpr UINT kCmdOtherPane = 0x8002;
 constexpr UINT kCmdOpenLocation = 0x8003;
 constexpr UINT kCmdFolderSize = 0x8004;
-// Menu propre pour les résultats de recherche venant de plusieurs dossiers.
+// Own menu for search results that come from several folders.
 constexpr UINT kMfOpen = 0x8101;
 constexpr UINT kMfOpenLocation = 0x8102;
 constexpr UINT kMfCut = 0x8103;
@@ -58,8 +58,18 @@ struct TreeNode {
     std::wstring path;
     int kind = kTreeFolder;
     bool populated = false;
-    bool loading = false;  // sous-dossiers en cours d'énumération (thread)
+    bool loading = false;  // subfolders being enumerated (thread)
 };
+
+// Favorites shown in the tree (labels follow the GUI language).
+struct Favorite {
+    const KNOWNFOLDERID* id;
+    S name;
+};
+const Favorite kFavorites[] = {{&FOLDERID_Profile, S::FavHome},           {&FOLDERID_Desktop, S::FavDesktop},
+                               {&FOLDERID_Downloads, S::FavDownloads},     {&FOLDERID_Documents, S::FavDocuments},
+                               {&FOLDERID_Pictures, S::FavPictures},       {&FOLDERID_Music, S::FavMusic},
+                               {&FOLDERID_Videos, S::FavVideos}};
 
 TreeNode* NodeOf(HWND tree, HTREEITEM item) {
     if (!item) {
@@ -74,7 +84,7 @@ TreeNode* NodeOf(HWND tree, HTREEITEM item) {
     return reinterpret_cast<TreeNode*>(tv.lParam);
 }
 
-// --- Travaux en arrière-plan -----------------------------------------------------------------
+// --- Background work -------------------------------------------------------------------------
 
 struct EnumJob {
     HWND hwnd = nullptr;
@@ -148,7 +158,7 @@ unsigned __stdcall EnumThread(void* p) {
     result->gen = job->gen;
     result->path = job->path;
     result->items = EnumerateDirectory(job->path, job->showHidden, &result->error);
-    // Icônes et types calculés ici et non sur le thread UI (SHGetFileInfo peut lire le fichier).
+    // Icons and types are computed here, not on the UI thread (SHGetFileInfo can read the file).
     for (auto& item : result->items) {
         FillShellInfo(item);
     }
@@ -256,7 +266,7 @@ bool StartThread(unsigned(__stdcall* fn)(void*), void* arg) {
     return true;
 }
 
-// --- Utilitaires -------------------------------------------------------------------------------
+// --- Utilities ---------------------------------------------------------------------------------
 
 std::wstring Lower(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
@@ -287,12 +297,12 @@ std::wstring ErrorText(DWORD error) {
     wchar_t* buf = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                    nullptr, error, 0, reinterpret_cast<LPWSTR>(&buf), 0, nullptr);
-    std::wstring s = buf ? Trim(buf) : (L"Erreur " + std::to_wstring(error));
+    std::wstring s = buf ? Trim(buf) : Fmt(S::ErrorCodeFmt, static_cast<unsigned long>(error));
     LocalFree(buf);
-    return L"Impossible d'ouvrir le dossier : " + s;
+    return Fmt(S::CannotOpenFolderFmt, s.c_str());
 }
 
-// Dossier cible d'un raccourci .lnk (pour l'ouvrir dans l'application plutôt que dans l'Explorateur).
+// Target folder of a .lnk shortcut (to open it in the application rather than in Explorer).
 std::wstring ShortcutFolderTarget(const std::wstring& path) {
     if (_wcsicmp(PathFindExtensionW(path.c_str()), L".lnk") != 0) {
         return {};
@@ -332,7 +342,7 @@ bool FontExists(const wchar_t* face) {
     return found;
 }
 
-// --- Registre ----------------------------------------------------------------------------------
+// --- Registry ----------------------------------------------------------------------------------
 
 DWORD RegReadDword(HKEY key, const wchar_t* name, DWORD def) {
     DWORD v = 0;
@@ -382,9 +392,9 @@ bool IsDirectory(const std::wstring& path) {
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-// --- Résolution des chemins en arrière-plan ------------------------------------------------------
-// Toute vérification d'un chemin (existence, variables d'environnement, raccourci .lnk) se fait
-// ici : sur un partage réseau injoignable, elle peut prendre des dizaines de secondes.
+// --- Background path resolution ----------------------------------------------------------------
+// Every check of a path (existence, environment variables, .lnk shortcut) happens
+// here: on an unreachable network share it can take tens of seconds.
 
 enum class NavOutcome { Folder, OpenFile, NotFound };
 
@@ -392,7 +402,7 @@ struct NavJob {
     HWND hwnd = nullptr;
     std::uint64_t tabId = 0;
     std::uint64_t navGen = 0;
-    std::vector<std::wstring> candidates;  // un chemin, ou les entrées d'historique à essayer dans l'ordre
+    std::vector<std::wstring> candidates;  // one path, or the history entries to try in order
     bool history = false;
     NavFileMode fileMode = NavFileMode::Open;
 };
@@ -401,9 +411,9 @@ struct NavResult {
     std::uint64_t tabId = 0;
     std::uint64_t navGen = 0;
     NavOutcome outcome = NavOutcome::NotFound;
-    std::wstring path;    // dossier (normalisé) ou fichier à ouvrir
-    std::wstring select;  // élément à sélectionner (fichier passé en mode Select)
-    size_t candidate = 0; // index du candidat retenu
+    std::wstring path;    // folder (normalized) or file to open
+    std::wstring select;  // item to select (file passed in Select mode)
+    size_t candidate = 0; // index of the chosen candidate
     DWORD error = 0;
 };
 
@@ -439,7 +449,7 @@ void ResolveOne(const std::wstring& raw, NavFileMode fileMode, NavResult* r) {
         r->path = ParentPath(r->select);
         return;
     }
-    const std::wstring target = ShortcutFolderTarget(full);  // vérifie aussi que la cible est un dossier
+    const std::wstring target = ShortcutFolderTarget(full);  // also checks that the target is a folder
     if (!target.empty()) {
         r->outcome = NavOutcome::Folder;
         r->path = NormalizePath(target);
@@ -456,7 +466,7 @@ unsigned __stdcall NavThread(void* p) {
     r->tabId = job->tabId;
     r->navGen = job->navGen;
     if (job->history) {
-        // Précédent / Suivant : premier dossier de l'historique qui existe encore.
+        // Back / Forward: first folder in the history that still exists.
         for (size_t i = 0; i < job->candidates.size(); ++i) {
             if (IsDirectory(job->candidates[i])) {
                 r->outcome = NavOutcome::Folder;
@@ -477,7 +487,7 @@ unsigned __stdcall NavThread(void* p) {
     return 0;
 }
 
-// --- Sous-dossiers de l'arborescence en arrière-plan ---------------------------------------------
+// --- Background tree subfolders ----------------------------------------------------------------
 
 struct TreeJob {
     HWND hwnd = nullptr;
@@ -489,7 +499,7 @@ struct TreeJob {
 struct TreeResult {
     std::uint64_t nodeId = 0;
     std::wstring path;
-    std::vector<std::pair<std::wstring, std::wstring>> dirs;  // nom, chemin (triés)
+    std::vector<std::pair<std::wstring, std::wstring>> dirs;  // name, path (sorted)
 };
 
 unsigned __stdcall TreeThread(void* p) {
@@ -514,7 +524,7 @@ unsigned __stdcall TreeThread(void* p) {
 }  // namespace
 
 // =================================================================================================
-// Création
+// Creation
 // =================================================================================================
 
 bool ExplorerWindow::RegisterClassOnce(HINSTANCE instance) {
@@ -525,8 +535,8 @@ bool ExplorerWindow::RegisterClassOnce(HINSTANCE instance) {
     wc.hInstance = instance;
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = nullptr;  // fond peint par la fenêtre (thème)
-    wc.lpszMenuName = MAKEINTRESOURCEW(IDR_MAINMENU);
+    wc.hbrBackground = nullptr;  // background painted by the window (theme)
+    wc.lpszMenuName = nullptr;  // loaded in Create, in the GUI language
     wc.lpszClassName = kClassName;
     wc.hIconSm = wc.hIcon;
     return RegisterClassExW(&wc) != 0;
@@ -536,8 +546,11 @@ bool ExplorerWindow::Create(HINSTANCE instance, int show, const std::wstring& st
     instance_ = instance;
     startPath_ = startPath;
     LoadSettings();
+    const Lang lang = ResolveLang(langSetting_);
+    SetLanguage(lang);  // before WM_CREATE: the controls are created with their texts
+    HMENU menu = LoadMenuW(instance, MAKEINTRESOURCEW(lang == Lang::Fr ? IDR_MAINMENU_FR : IDR_MAINMENU));
     hwnd_ = CreateWindowExW(0, kClassName, L"Native Explorer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                            CW_USEDEFAULT, 1280, 800, nullptr, nullptr, instance, this);
+                            CW_USEDEFAULT, 1280, 800, nullptr, menu, instance, this);
     if (!hwnd_) {
         return false;
     }
@@ -599,7 +612,7 @@ void ExplorerWindow::CreateChildren() {
     btnDual_ = makeButton(IDC_BTN_DUAL, L"", L"◫");
     btnPreview_ = makeButton(IDC_BTN_PREVIEW, L"", L"▤");
     btnTree_ = makeButton(IDC_BTN_TREE, L"", L"☰");
-    chkRecursive_ = CreateWindowExW(0, L"BUTTON", L"Sous-dossiers", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+    chkRecursive_ = CreateWindowExW(0, L"BUTTON", T(S::BtnSubfolders), WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE,
                                     0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(IDC_CHK_RECURSIVE), instance_, nullptr);
     Button_SetCheck(chkRecursive_, recursive_ ? BST_CHECKED : BST_UNCHECKED);
     chkRegex_ = CreateWindowExW(0, L"BUTTON", L".*", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0,
@@ -610,10 +623,7 @@ void ExplorerWindow::CreateChildren() {
                                0, 0, hwnd_, reinterpret_cast<HMENU>(IDC_ADDRESS), instance_, nullptr);
     search_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP, 0, 0,
                               0, 0, hwnd_, reinterpret_cast<HMENU>(IDC_SEARCH), instance_, nullptr);
-    SendMessageW(address_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Chemin"));
-    SendMessageW(search_, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(recursive_ ? (regex_ ? L"Regex dans les sous-dossiers" : L"Rechercher dans les sous-dossiers")
-                                                     : (regex_ ? L"Filtrer par regex" : L"Filtrer le dossier (*.jpg;*.png)")));
+    UpdateSearchCue();
     SendMessageW(search_, EM_LIMITTEXT, 200, 0);
     SHAutoComplete(address_, SHACF_FILESYS_DIRS | SHACF_AUTOSUGGEST_FORCE_ON | SHACF_AUTOAPPEND_FORCE_OFF);
     SetWindowSubclass(address_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -630,31 +640,17 @@ void ExplorerWindow::CreateChildren() {
     CreatePane(0);
     CreatePane(1);
 
-    // Infobulles de la barre d'outils.
+    // Toolbar tooltips.
     tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, instance_,
                                nullptr);
-    const std::pair<HWND, const wchar_t*> tips[] = {
-        {btnBack_, L"Précédent (Alt+Gauche)"},
-        {btnFwd_, L"Suivant (Alt+Droite)"},
-        {btnUp_, L"Dossier parent (Alt+Haut)"},
-        {btnRefresh_, L"Actualiser (F5)"},
-        {btnTree_, L"Arborescence des dossiers (Ctrl+Maj+E)"},
-        {btnView_, L"Mode d'affichage (Ctrl+molette)"},
-        {btnDual_, L"Double panneau (F9)"},
-        {btnPreview_, L"Volet d'aperçu (Alt+P)"},
-        {chkRecursive_, L"Rechercher aussi dans les sous-dossiers (Ctrl+Maj+F)"},
-        {chkRegex_, L"Expressions régulières (Ctrl+Maj+R)"},
-        {panes_[0].drives, L"Lecteur du panneau gauche (Alt+F1)"},
-        {panes_[1].drives, L"Lecteur du panneau droit (Alt+F2)"},
-    };
-    for (const auto& [h, text] : tips) {
+    for (const auto& [h, text] : ToolTips()) {
         TOOLINFOW ti{};
         ti.cbSize = sizeof(ti);
         ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
         ti.hwnd = hwnd_;
         ti.uId = reinterpret_cast<UINT_PTR>(h);
-        ti.lpszText = const_cast<LPWSTR>(text);
+        ti.lpszText = const_cast<LPWSTR>(T(text));
         SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
     }
 
@@ -705,8 +701,8 @@ void ExplorerWindow::ApplyFonts() {
                                                                 : L"Segoe MDL2 Assets");
     iconFont_ = CreateFontIndirectW(&lf);
 
-    // Réapplique la police à tous les enfants AVANT de supprimer l'ancienne
-    // (auparavant, l'ancienne police était détruite alors que les contrôles l'utilisaient encore).
+    // Reapply the font to all children BEFORE deleting the old one
+    // (previously, the old font was destroyed while the controls were still using it).
     const HWND withText[] = {address_,       search_,         tree_,     panes_[0].list,  panes_[1].list,
                              chkRecursive_,  chkRegex_,       tooltip_,  panes_[0].drives, panes_[1].drives};
     for (HWND h : withText) {
@@ -726,7 +722,7 @@ void ExplorerWindow::ApplyFonts() {
 }
 
 // =================================================================================================
-// Boucle de messages
+// Message loop
 // =================================================================================================
 
 LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -749,7 +745,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         pal_ = &theme::Get(false);
         thumbs_.Start(hwnd_);
         CreateChildren();
-        // Liste provisoire (lettres seules) immédiatement, détails en arrière-plan.
+        // Provisional list (letters only) right away, details in the background.
         for (const auto& d : EnumDrives()) {
             DriveInfo info;
             info.root = d;
@@ -763,14 +759,14 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         InitTree();
         ApplyTheme();
 
-        // Onglets : chemin de la ligne de commande, sinon ceux de la dernière session. Les chemins
-        // sont vérifiés en arrière-plan : un onglet dont le dossier a disparu (ou un partage réseau
-        // injoignable) est retiré à la réponse, sans bloquer l'ouverture de la fenêtre.
+        // Tabs: the command-line path, otherwise those of the last session. The paths
+        // are checked in the background: a tab whose folder has disappeared (or an unreachable
+        // network share) is removed when the answer arrives, without blocking the window.
         for (int i = 0; i < 2; ++i) {
             std::vector<std::wstring> paths;
             const bool fromCommandLine = i == 0 && !startPath_.empty();
             if (fromCommandLine) {
-                paths.push_back(startPath_);  // un fichier : ouvrir son dossier et le sélectionner
+                paths.push_back(startPath_);  // a file: open its folder and select it
                 savedActive_[0] = 0;
             } else {
                 for (const auto& s : savedTabs_[i]) {
@@ -811,14 +807,14 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         Layout();
         return 0;
     case WM_ACTIVATE:
-        // Sans ceci, revenir dans la fenêtre (Alt+Tab, barre des tâches) donnait le focus à la
-        // fenêtre principale : Suppr, Ctrl+C, F2… ne faisaient plus rien avant un clic dans la liste.
+        // Without this, coming back to the window (Alt+Tab, taskbar) gave the focus to the
+        // main window: Del, Ctrl+C, F2… did nothing until the list was clicked.
         if (LOWORD(wParam) == WA_INACTIVE) {
             const HWND f = GetFocus();
             if (f && IsChild(hwnd_, f)) {
                 lastFocus_ = f;
             }
-        } else if (!HIWORD(wParam)) {  // pas si la fenêtre est réduite
+        } else if (!HIWORD(wParam)) {  // not when the window is minimized
             const HWND target = (lastFocus_ && IsWindow(lastFocus_) && IsChild(hwnd_, lastFocus_) &&
                                  IsWindowVisible(lastFocus_))
                                     ? lastFocus_
@@ -843,7 +839,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                      SWP_NOZORDER | SWP_NOACTIVATE);
         ApplyFonts();
         for (int i = 0; i < 2; ++i) {
-            panes_[i].appliedView = -1;  // recrée les listes de vignettes à la nouvelle taille
+            panes_[i].appliedView = -1;  // recreates the thumbnail lists at the new size
             ApplyView(i);
         }
         Layout();
@@ -870,7 +866,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             return reinterpret_cast<LRESULT>(theme::Brush(pal_->edit));
         }
         break;
-    case WM_CTLCOLORLISTBOX:  // liste déroulante des lecteurs
+    case WM_CTLCOLORLISTBOX:  // drive dropdown
         if (pal_) {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             SetTextColor(hdc, pal_->text);
@@ -879,7 +875,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         break;
     case WM_DEVICECHANGE:
-        // Clé USB, carte mémoire… : regroupe les notifications (plusieurs par périphérique).
+        // USB stick, memory card…: coalesces the notifications (several per device).
         if (wParam == DBT_DEVICEARRIVAL || wParam == DBT_DEVICEREMOVECOMPLETE) {
             const auto* hdr = reinterpret_cast<const DEV_BROADCAST_HDR*>(lParam);
             if (hdr && hdr->dbch_devicetype == DBT_DEVTYP_VOLUME) {
@@ -1008,8 +1004,8 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (lock) {
             SHChangeNotification_Unlock(lock);
         }
-        // Pas de réarmement à chaque événement : un fichier écrit en continu ne doit pas
-        // repousser l'actualisation indéfiniment.
+        // Not re-armed on every event: a file written continuously must not
+        // postpone the refresh forever.
         if (!autoRefreshPending_) {
             autoRefreshPending_ = true;
             SetTimer(hwnd_, kTimerAutoRefresh, 400, nullptr);
@@ -1017,23 +1013,20 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_CLOSE: {
-        // Sécurité : quitter tuerait les threads de copie en plein travail (fichiers partiels).
+        // Safety: quitting would kill the copy threads mid-work (partial files).
         if (closePrompt_ || closeWhenIdle_) {
-            return 0;  // question déjà affichée, ou fermeture déjà programmée
+            return 0;  // prompt already shown, or close already scheduled
         }
         const int running = fileOps_.Running();
         if (running > 0) {
-            const std::wstring text = std::to_wstring(running) +
-                                      L" opération(s) sur des fichiers en cours.\n\n"
-                                      L"La fenêtre sera fermée automatiquement une fois les opérations terminées.\n"
-                                      L"Fermer à la fin des opérations ?";
+            const std::wstring text = Fmt(S::CloseWhileRunningFmt, running);
             closePrompt_ = true;
             const int answer = MessageBoxW(hwnd_, text.c_str(), L"Native Explorer", MB_ICONQUESTION | MB_YESNO);
             closePrompt_ = false;
             if (answer == IDYES) {
                 SaveSettings();
-                // Les opérations ont pu se terminer pendant la question (leur fin est traitée par la
-                // boucle du dialogue) : sans ce test, la fenêtre restait cachée sans jamais se fermer.
+                // The operations may have finished while the prompt was open (their completion is handled
+                // by the dialog's loop): without this check, the window stayed hidden and never closed.
                 if (fileOps_.Running() == 0) {
                     DestroyWindow(hwnd_);
                     return 0;
@@ -1127,7 +1120,7 @@ LRESULT CALLBACK ExplorerWindow::ListSubclassProc(HWND h, UINT m, WPARAM w, LPAR
         }
         break;
     case WM_MBUTTONUP: {
-        // Clic du milieu sur un dossier : l'ouvrir dans un nouvel onglet.
+        // Middle click on a folder: open it in a new tab.
         LVHITTESTINFO hit{};
         hit.pt = POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         const int idx = ListView_HitTest(h, &hit);
@@ -1184,7 +1177,7 @@ LRESULT CALLBACK ExplorerWindow::EditSubclassProc(HWND h, UINT m, WPARAM w, LPAR
         break;
     case WM_CHAR:
         if (w == L'\r' || w == 27) {
-            return 0;  // évite le bip des contrôles EDIT mono-ligne
+            return 0;  // avoids the beep of single-line EDIT controls
         }
         break;
     case WM_NCDESTROY:
@@ -1226,10 +1219,10 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         switch (code) {
         case CBN_DROPDOWN:
             SetActivePane(i, false);
-            RefreshDrives();  // lecteurs réseau connectés depuis, etc.
+            RefreshDrives();  // network drives connected since, etc.
             break;
         case CBN_SELENDOK:
-            if (dropped) {  // choix dans la liste ouverte : navigation immédiate
+            if (dropped) {  // choice in the open list: navigate immediately
                 KillTimer(hwnd_, kTimerDriveNav);
                 NavigateToDrive(i, ComboBox_GetCurSel(ctrl));
                 SetFocus(panes_[i].list);
@@ -1237,7 +1230,7 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
             break;
         case CBN_SELCHANGE:
             if (!dropped) {
-                // Flèches sur la liste fermée : navigation différée (comme dans l'arborescence).
+                // Arrow keys on the closed list: delayed navigation (as in the tree).
                 pendingDrivePane_ = i;
                 SetTimer(hwnd_, kTimerDriveNav, 300, nullptr);
             }
@@ -1280,10 +1273,10 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         RECT r{};
         GetWindowRect(btnView_, &r);
         HMENU menu = CreatePopupMenu();
-        const wchar_t* names[] = {L"Grandes icônes", L"Icônes moyennes", L"Petites icônes", L"Liste", L"Détails"};
+        const S names[] = {S::ViewLarge, S::ViewMedium, S::ViewSmall, S::ViewList, S::ViewDetails};
         for (int i = 0; i < 5; ++i) {
             AppendMenuW(menu, MF_STRING | (static_cast<int>(tab.view) == i ? MF_CHECKED : 0),
-                        static_cast<UINT_PTR>(IDM_VIEW_LARGE + i), names[i]);
+                        static_cast<UINT_PTR>(IDM_VIEW_LARGE + i), T(names[i]));
         }
         TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, r.right, r.bottom, hwnd_, nullptr);
         DestroyMenu(menu);
@@ -1307,6 +1300,12 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
     case IDM_VIEW_LIST:
     case IDM_VIEW_DETAILS:
         SetView(static_cast<ViewMode>(id - IDM_VIEW_LARGE));
+        break;
+    case IDM_LANG_AUTO:
+    case IDM_LANG_FR:
+    case IDM_LANG_EN:
+        langSetting_ = static_cast<LangSetting>(id - IDM_LANG_AUTO);
+        ApplyLanguage();
         break;
     case IDM_THEME_SYSTEM:
     case IDM_THEME_LIGHT:
@@ -1457,7 +1456,7 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
             CancelSearch(tab);
             UpdateStatus();
         } else if (tab.searchMode || !tab.filter.empty()) {
-            SetWindowTextW(search_, L"");  // EN_CHANGE => sortie de la recherche
+            SetWindowTextW(search_, L"");  // EN_CHANGE => leave the search
         }
         break;
     default:
@@ -1518,7 +1517,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         }
         const FileItem& it = t.viewItems[static_cast<size_t>(i)];
         if (di->item.mask & LVIF_IMAGE) {
-            // Seuls les éléments visibles passent par ici : les vignettes sont demandées à la volée.
+            // Only visible items go through here: thumbnails are requested on the fly.
             di->item.iImage = UsesThumbnails(paneIndex) ? ImageFor(paneIndex, it) : it.iconIndex;
         }
         if (di->item.mask & LVIF_STATE) {
@@ -1527,7 +1526,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
                 state |= LVIS_DROPHILITED;
             }
             if (it.attributes & FILE_ATTRIBUTE_HIDDEN) {
-                state |= LVIS_CUT;  // éléments cachés grisés, comme dans l'Explorateur
+                state |= LVIS_CUT;  // hidden items greyed out, like in Explorer
             }
             di->item.state = (di->item.state & ~di->item.stateMask) | (state & di->item.stateMask);
         }
@@ -1551,7 +1550,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
                 } else if (it.dirSizeState == 2) {
                     text = FormatSize(it.size);
                 } else if (it.dirSizeState == 3) {
-                    text = L"≥ " + FormatSize(it.size);  // certains sous-dossiers illisibles
+                    text = L"≥ " + FormatSize(it.size);  // some subfolders unreadable
                 }
                 break;
             case kColLocation:
@@ -1575,7 +1574,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         SetActivePane(paneIndex, false);
         return 0;
     case LVN_ITEMACTIVATE:
-        // Seul LVN_ITEMACTIVATE ouvre l'élément : traiter aussi NM_DBLCLK / Entrée l'ouvrait deux fois.
+        // Only LVN_ITEMACTIVATE opens the item: also handling NM_DBLCLK / Enter opened it twice.
         SetActivePane(paneIndex, false);
         OpenSelection();
         return 0;
@@ -1620,7 +1619,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
             const FileItem& it = t.viewItems[static_cast<size_t>(i)];
             const size_t dot = it.name.find_last_of(L'.');
             if (!it.isDir && dot != std::wstring::npos && dot > 0) {
-                // Comme l'Explorateur : sélectionner le nom sans l'extension.
+                // Like Explorer: select the name without the extension.
                 PostMessageW(edit, EM_SETSEL, 0, static_cast<LPARAM>(dot));
             }
         }
@@ -1632,8 +1631,8 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         if (!di->item.pszText || i < 0 || i >= static_cast<int>(t.viewItems.size())) {
             return FALSE;
         }
-        // Copies et non références : RenameItem fait tourner une boucle de messages pendant
-        // laquelle viewItems peut être réalloué (résultats de recherche, actualisation).
+        // Copies, not references: RenameItem runs a message loop during which
+        // viewItems can be reallocated (search results, refresh).
         const std::wstring oldName = t.viewItems[static_cast<size_t>(i)].name;
         const std::wstring oldPath = t.viewItems[static_cast<size_t>(i)].path;
         const std::uint64_t tabId = t.id;
@@ -1641,12 +1640,9 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         if (name.empty() || name == oldName) {
             return FALSE;
         }
-        // Sécurité : un nom contenant "\" ou "..\" déplaçait auparavant le fichier ailleurs (MoveFileW).
+        // Security: a name containing "\" or "..\" used to move the file elsewhere (MoveFileW).
         if (!IsValidFileName(name)) {
-            MessageBoxW(hwnd_,
-                        L"Nom invalide.\n\nUn nom de fichier ne peut pas contenir les caractères suivants :\n"
-                        L"\\ / : * ? \" < > |\net ne peut pas se terminer par un espace ou un point.",
-                        L"Renommer", MB_ICONWARNING | MB_OK);
+            MessageBoxW(hwnd_, T(S::RenameInvalid), T(S::RenameTitle), MB_ICONWARNING | MB_OK);
             return FALSE;
         }
         if (!RenameItem(hwnd_, oldPath, name)) {
@@ -1655,10 +1651,11 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         const std::wstring newPath = JoinPath(ParentPath(oldPath), name);
         UndoRecord undo;
         undo.type = UndoType::MoveBack;
-        undo.label = L"le renommage de « " + oldName + L" »";
+        undo.label = UndoLabel::Rename;
+        undo.labelName = oldName;
         undo.items.push_back(FileOpItem{newPath, ParentPath(oldPath), oldName, {}});
         PushUndo(std::move(undo));
-        // L'onglet peut avoir été fermé ou rechargé entre-temps : on le retrouve par son identifiant.
+        // The tab may have been closed or reloaded in the meantime: look it up again by its id.
         int pi = 0;
         Tab* tab = nullptr;
         if (!FindTab(tabId, &pi, &tab)) {
@@ -1706,8 +1703,8 @@ LRESULT ExplorerWindow::OnTreeNotify(NMHDR* hdr) {
             return 0;
         }
         if (tv->action == TVC_BYKEYBOARD) {
-            // Navigation différée au clavier : parcourir l'arbre avec les flèches ne doit pas
-            // lancer une énumération (éventuellement réseau) à chaque touche.
+            // Delayed keyboard navigation: walking the tree with the arrow keys must not
+            // start an enumeration (possibly over the network) on every key press.
             pendingTreeNav_ = tv->itemNew.hItem;
             SetTimer(hwnd_, kTimerTreeNav, 300, nullptr);
         } else {
@@ -1822,7 +1819,7 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
     Tab& t = p.Cur();
 
     if (screenPt.x == -1 && screenPt.y == -1) {
-        // Touche Menu / Maj+F10 : menu à la position de l'élément ciblé.
+        // Menu key / Shift+F10: menu at the position of the focused item.
         const int focus = ListView_GetNextItem(p.list, -1, LVNI_FOCUSED | LVNI_SELECTED);
         RECT r{};
         if (focus >= 0 && ListView_GetItemRect(p.list, focus, &r, LVIR_LABEL)) {
@@ -1859,16 +1856,16 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
     const std::uint64_t tabId = t.id;
     std::vector<ContextMenuExtra> extras;
     if (idx.size() == 1 && t.viewItems[static_cast<size_t>(idx[0])].isDir) {
-        extras.push_back({kCmdNewTab, L"Ouvrir dans un nouvel onglet"});
+        extras.push_back({kCmdNewTab, T(S::MenuOpenNewTab)});
         if (dual_) {
-            extras.push_back({kCmdOtherPane, L"Ouvrir dans l'autre panneau"});
+            extras.push_back({kCmdOtherPane, T(S::MenuOpenOtherPane)});
         }
     }
     if (idx.size() == 1 && t.searchMode) {
-        extras.push_back({kCmdOpenLocation, L"Ouvrir l'emplacement"});
+        extras.push_back({kCmdOpenLocation, T(S::MenuOpenLocation)});
     }
     if (!selectedDirs.empty()) {
-        extras.push_back({kCmdFolderSize, L"Calculer la taille"});
+        extras.push_back({kCmdFolderSize, T(S::MenuComputeSize)});
     }
     const std::wstring folder = t.path;
     const ContextMenuResult res = ShowShellContextMenu(hwnd_, paths, screenPt, t.path, background, extras);
@@ -1877,7 +1874,7 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
     } else if (res.verb == L"copy" || res.verb == L"cut") {
         CopyPathsToClipboard(hwnd_, paths, res.verb == L"cut");
     } else if (res.verb == L"paste") {
-        // "Coller" sur un dossier colle dedans, sur le fond de la liste dans le dossier courant.
+        // "Paste" on a folder pastes into it; on the list background, into the current folder.
         PasteInto(paths.size() == 1 && selectedDirs.size() == 1 ? paths[0] : folder);
     } else if (res.verb == L"delete") {
         StartDelete(paths, res.shift);
@@ -1915,10 +1912,10 @@ void ExplorerWindow::OnTimer(UINT_PTR id) {
         break;
     }
     case kTimerAutoRefresh: {
-        // Ne pas recharger la liste pendant un renommage (l'éditeur serait détruit).
+        // Do not reload the list during a rename (the editor would be destroyed).
         for (auto& p : panes_) {
             if (ListView_GetEditControl(p.list)) {
-                return;  // le minuteur reste actif : nouvel essai plus tard
+                return;  // the timer stays active: try again later
             }
         }
         KillTimer(hwnd_, kTimerAutoRefresh);
@@ -2016,7 +2013,7 @@ void ExplorerWindow::OnPaint() {
 }
 
 // =================================================================================================
-// Mise en page, thème, réglages
+// Layout, theme, settings
 // =================================================================================================
 
 void ExplorerWindow::Layout() {
@@ -2078,7 +2075,7 @@ void ExplorerWindow::Layout() {
         left = treeW + spl;
     } else {
         rcTree_ = RECT{};
-        rcSplitTree_ = RECT{0, top, 0, bottom};  // largeur nulle : pas de séparateur
+        rcSplitTree_ = RECT{0, top, 0, bottom};  // zero width: no splitter
     }
     ShowWindow(tree_, treeVisible_ ? SW_SHOW : SW_HIDE);
     int right = rc.right;
@@ -2113,7 +2110,7 @@ void ExplorerWindow::Layout() {
             const RECT& r = paneRects[i];
             const int w = r.right - r.left;
             const int tabsH = p.tabs.PreferredHeight();
-            // Liste des lecteurs à gauche de la barre d'onglets (hauteur alignée sur celle-ci).
+            // Drive dropdown to the left of the tab strip (height aligned with it).
             const int comboW = std::min(Scale(78), std::max(0, w / 3));
             const int fieldH = std::max(Scale(16), tabsH - Scale(8));
             SendMessageW(p.drives, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), fieldH);
@@ -2169,7 +2166,7 @@ void ExplorerWindow::ApplyTheme() {
     TreeView_SetBkColor(tree_, pal.window);
     TreeView_SetTextColor(tree_, pal.text);
     for (auto& p : panes_) {
-        // "DarkMode_Explorer" : seule classe qui assombrit aussi les barres de défilement de la ListView.
+        // "DarkMode_Explorer": the only class that also darkens the ListView's scroll bars.
         theme::ApplyControl(p.list, dark_, L"Explorer", L"DarkMode_Explorer");
         theme::ApplyControl(ListView_GetHeader(p.list), dark_, L"ItemsView", L"DarkMode_ItemsView");
         ListView_SetBkColor(p.list, pal.window);
@@ -2190,6 +2187,117 @@ void ExplorerWindow::ApplyTheme() {
     UpdateMenuChecks();
 }
 
+std::vector<std::pair<HWND, S>> ExplorerWindow::ToolTips() const {
+    return {{btnBack_, S::TipBack},
+            {btnFwd_, S::TipForward},
+            {btnUp_, S::TipUp},
+            {btnRefresh_, S::TipRefresh},
+            {btnTree_, S::TipTree},
+            {btnView_, S::TipView},
+            {btnDual_, S::TipDual},
+            {btnPreview_, S::TipPreview},
+            {chkRecursive_, S::TipRecursive},
+            {chkRegex_, S::TipRegex},
+            {panes_[0].drives, S::TipDriveLeft},
+            {panes_[1].drives, S::TipDriveRight}};
+}
+
+std::wstring ExplorerWindow::UndoText(const UndoRecord& record) const {
+    const size_t n = record.items.size();
+    const std::wstring count = std::to_wstring(n) + T(n > 1 ? S::ItemMany : S::ItemOne);
+    switch (record.label) {
+    case UndoLabel::Move:
+        return Fmt(S::UndoLabelMoveFmt, count.c_str());
+    case UndoLabel::Delete:
+        return Fmt(S::UndoLabelDeleteFmt, count.c_str());
+    case UndoLabel::Rename:
+        return Fmt(S::UndoLabelRenameFmt, record.labelName.c_str());
+    case UndoLabel::Copy:
+    default:
+        return Fmt(S::UndoLabelCopyFmt, count.c_str());
+    }
+}
+
+// Switches the GUI language at run time: menu, tooltips, cue banners, list columns, tree labels,
+// drive list, tab titles, window title, status bar and preview message.
+void ExplorerWindow::ApplyLanguage() {
+    const Lang lang = ResolveLang(langSetting_);
+    SetLanguage(lang);
+    HMENU menu = LoadMenuW(instance_, MAKEINTRESOURCEW(lang == Lang::Fr ? IDR_MAINMENU_FR : IDR_MAINMENU));
+    if (menu) {
+        HMENU old = GetMenu(hwnd_);
+        SetMenu(hwnd_, menu);
+        if (old) {
+            DestroyMenu(old);
+        }
+        DrawMenuBar(hwnd_);
+    }
+    UpdateMenuChecks();
+
+    for (const auto& [h, text] : ToolTips()) {
+        TOOLINFOW ti{};
+        ti.cbSize = sizeof(ti);
+        ti.hwnd = hwnd_;
+        ti.uId = reinterpret_cast<UINT_PTR>(h);
+        ti.lpszText = const_cast<LPWSTR>(T(text));
+        SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+    }
+    SetWindowTextW(chkRecursive_, T(S::BtnSubfolders));
+    InvalidateRect(chkRecursive_, nullptr, FALSE);
+    UpdateSearchCue();
+
+    const std::pair<int, S> columns[] = {
+        {kColName, S::ColName}, {kColDate, S::ColModified}, {kColType, S::ColType}, {kColSize, S::ColSize}};
+    for (auto& p : panes_) {
+        for (const auto& [index, text] : columns) {
+            LVCOLUMNW col{};
+            col.mask = LVCF_TEXT;
+            col.pszText = const_cast<LPWSTR>(T(text));
+            ListView_SetColumn(p.list, index, &col);
+        }
+        if (p.searchColumns) {
+            LVCOLUMNW col{};
+            col.mask = LVCF_TEXT;
+            col.pszText = const_cast<LPWSTR>(T(S::ColFolder));
+            ListView_SetColumn(p.list, kColLocation, &col);
+        }
+        InvalidateRect(p.list, nullptr, FALSE);  // sizes are formatted when drawn
+    }
+
+    // Tree: root nodes and favorites (drive labels follow with RefreshDrives).
+    auto setTreeText = [this](HTREEITEM item, const wchar_t* text) {
+        TVITEMW tv{};
+        tv.mask = TVIF_HANDLE | TVIF_TEXT;
+        tv.hItem = item;
+        tv.pszText = const_cast<LPWSTR>(text);
+        TreeView_SetItem(tree_, &tv);
+    };
+    HTREEITEM fav = TreeView_GetRoot(tree_);
+    HTREEITEM pc = fav ? TreeView_GetNextSibling(tree_, fav) : nullptr;
+    if (fav) {
+        setTreeText(fav, T(S::TreeFavorites));
+        for (HTREEITEM c = TreeView_GetChild(tree_, fav); c; c = TreeView_GetNextSibling(tree_, c)) {
+            const TreeNode* n = NodeOf(tree_, c);
+            for (const auto& f : kFavorites) {
+                if (n && EqualsPath(n->path, KnownFolder(*f.id))) {
+                    setTreeText(c, T(f.name));
+                }
+            }
+        }
+    }
+    if (pc) {
+        setTreeText(pc, T(S::TreeThisPC));
+    }
+
+    RefreshDrives();  // network drive labels are built in the current language
+    RebuildDriveCombos();
+    UpdateTabStrip(0);
+    UpdateTabStrip(1);
+    UpdateChrome();
+    preview_.Clear();
+    UpdatePreview();
+}
+
 void ExplorerWindow::UpdateMenuChecks() {
     HMENU m = GetMenu(hwnd_);
     if (!m || !panes_[activePane_].tabList.size()) {
@@ -2205,11 +2313,12 @@ void ExplorerWindow::UpdateMenuChecks() {
     CheckMenuItem(m, IDM_TOGGLE_HIDDEN, MF_BYCOMMAND | (showHidden_ ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_TOGGLE_REGEX, MF_BYCOMMAND | (regex_ ? MF_CHECKED : MF_UNCHECKED));
     const std::wstring undoText =
-        undo_.empty() ? std::wstring(L"Annuler\tCtrl+Z") : (L"Annuler " + undo_.back().label + L"\tCtrl+Z");
+        undo_.empty() ? std::wstring(T(S::UndoMenu)) : Fmt(S::UndoMenuFmt, UndoText(undo_.back()).c_str());
     ModifyMenuW(m, IDM_UNDO, MF_BYCOMMAND | MF_STRING | (undo_.empty() ? MF_GRAYED : MF_ENABLED), IDM_UNDO,
                 undoText.c_str());
     ModifyMenuW(m, IDM_HELP_VERSION, MF_BYCOMMAND | MF_STRING | MF_GRAYED, IDM_HELP_VERSION,
                 L"Version " APP_VERSION_WSTR);
+    CheckMenuRadioItem(m, IDM_LANG_AUTO, IDM_LANG_EN, IDM_LANG_AUTO + static_cast<UINT>(langSetting_), MF_BYCOMMAND);
     for (int i = 0; i < 3; ++i) {
         CheckMenuItem(m, static_cast<UINT>(IDM_THEME_SYSTEM + i),
                       MF_BYCOMMAND | (static_cast<int>(themeMode_) == i ? MF_CHECKED : MF_UNCHECKED));
@@ -2232,6 +2341,7 @@ void ExplorerWindow::LoadSettings() {
     showHidden_ = RegReadDword(key, L"Hidden", 0) != 0;
     recursive_ = RegReadDword(key, L"Recursive", 0) != 0;
     regex_ = RegReadDword(key, L"Regex", 0) != 0;
+    langSetting_ = static_cast<LangSetting>(std::min<DWORD>(RegReadDword(key, L"Language", 0), 2));
     defaultView_ = static_cast<ViewMode>(std::min<DWORD>(RegReadDword(key, L"View", 4), 4));
     treeWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"TreeWidth", 240)), 120, 1200);
     previewWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"PreviewWidth", 320)), 160, 1600);
@@ -2256,6 +2366,7 @@ void ExplorerWindow::SaveSettings() {
     RegWriteDword(key, L"Hidden", showHidden_ ? 1 : 0);
     RegWriteDword(key, L"Recursive", recursive_ ? 1 : 0);
     RegWriteDword(key, L"Regex", regex_ ? 1 : 0);
+    RegWriteDword(key, L"Language", static_cast<DWORD>(langSetting_));
     RegWriteDword(key, L"View", static_cast<DWORD>(defaultView_));
     RegWriteDword(key, L"TreeWidth", static_cast<DWORD>(treeWidth_));
     RegWriteDword(key, L"PreviewWidth", static_cast<DWORD>(previewWidth_));
@@ -2263,7 +2374,7 @@ void ExplorerWindow::SaveSettings() {
     for (int i = 0; i < 2; ++i) {
         std::vector<std::wstring> paths;
         for (const auto& t : panes_[i].tabList) {
-            const std::wstring& path = t->path.empty() ? t->navTarget : t->path;  // onglet encore en vérification
+            const std::wstring& path = t->path.empty() ? t->navTarget : t->path;  // tab still being checked
             if (!path.empty()) {
                 paths.push_back(path);
             }
@@ -2280,7 +2391,7 @@ void ExplorerWindow::SaveSettings() {
 }
 
 // =================================================================================================
-// Volets et onglets
+// Panes and tabs
 // =================================================================================================
 
 void ExplorerWindow::SetActivePane(int index, bool focusList) {
@@ -2310,7 +2421,7 @@ Tab* ExplorerWindow::NewTab(int paneIndex, const std::wstring& path, bool activa
     tab->id = nextTabId_++;
     tab->view = p.tabList.empty() ? defaultView_ : p.Cur().view;
     Tab* raw = tab.get();
-    // Le chemin est vérifié en arrière-plan ; l'onglet est retiré à la réponse s'il n'existe pas.
+    // The path is checked in the background; the tab is removed when the answer arrives if it does not exist.
     NavigateTab(*raw, path, true);
     if (!raw->navPending) {
         return nullptr;
@@ -2486,13 +2597,13 @@ void ExplorerWindow::Navigate(int paneIndex, const std::wstring& path, bool addH
     NavigateTab(panes_[paneIndex].Cur(), path, addHistory, selectPath);
 }
 
-// Lance la vérification du chemin sur un thread : la fenêtre ne change qu'à la réponse
-// (OnNavResolved), si aucune navigation plus récente n'a été demandée entre-temps.
+// Starts checking the path on a thread: the window only changes when the answer arrives
+// (OnNavResolved), if no newer navigation was requested in the meantime.
 void ExplorerWindow::NavigateTab(Tab& t, const std::wstring& rawPath, bool addHistory, const std::wstring& selectPath,
                                  NavFileMode fileMode) {
     std::wstring full = Trim(rawPath);
     if (full.size() >= 2 && full.front() == L'"' && full.back() == L'"') {
-        full = full.substr(1, full.size() - 2);  // chemin collé entre guillemets
+        full = full.substr(1, full.size() - 2);  // path pasted between quotes
     }
     if (full.empty()) {
         if (&t == &ActiveTab()) {
@@ -2505,7 +2616,7 @@ void ExplorerWindow::NavigateTab(Tab& t, const std::wstring& rawPath, bool addHi
 
 void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, bool history, bool addHistory,
                                  const std::wstring& selectPath, NavFileMode fileMode) {
-    // Une nouvelle demande rend la précédente caduque (son résultat sera ignoré).
+    // A new request makes the previous one obsolete (its result will be ignored).
     t.navGen = nextNavGen_++;
     t.navPending = true;
     t.navHistory = history;
@@ -2530,7 +2641,7 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     int paneIndex = 0;
     Tab* found = nullptr;
     if (FindTab(t.id, &paneIndex, &found) && paneIndex == activePane_ && IsDisplayed(paneIndex, t)) {
-        UpdateStatus();  // « Ouverture de … » tant que le chemin n'est pas vérifié
+        UpdateStatus();  // "Opening …" until the path is checked
     }
 }
 
@@ -2542,7 +2653,7 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
     int paneIndex = 0;
     Tab* t = nullptr;
     if (!FindTab(r->tabId, &paneIndex, &t) || t->navGen != r->navGen || !t->navPending) {
-        return;  // onglet fermé ou navigation plus récente demandée entre-temps
+        return;  // tab closed or newer navigation requested in the meantime
     }
     t->navPending = false;
     const bool history = t->navHistory;
@@ -2560,7 +2671,7 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
             }
             t->historyIndex = historyIndices[r->candidate];
             if (t->navBack && IsSameOrInside(r->path, t->path)) {
-                select = t->path;  // revenir au parent : sélectionner le dossier d'où l'on vient
+                select = t->path;  // back to the parent: select the folder we came from
             }
         }
         CommitNavigation(paneIndex, *t, r->path, t->navAddHistory, select);
@@ -2574,7 +2685,7 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
     case NavOutcome::OpenFile:
         OpenPath(r->path, false);
         if (t->path.empty()) {
-            NavigationFailed(paneIndex, *t, r->path, 0);  // nouvel onglet demandé sur un fichier : on le retire
+            NavigationFailed(paneIndex, *t, r->path, 0);  // new tab requested on a file: remove it
         } else if (paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
             UpdateAddress();
             UpdateStatus();
@@ -2588,16 +2699,16 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
     }
 }
 
-// Échec de la vérification : message, et retrait d'un onglet qui n'a jamais affiché de dossier
-// (onglet restauré dont le dossier a disparu, nouvel onglet sur un chemin invalide).
+// The check failed: message, and removal of a tab that never showed a folder
+// (restored tab whose folder has disappeared, new tab on an invalid path).
 void ExplorerWindow::NavigationFailed(int paneIndex, Tab& t, const std::wstring& path, DWORD error) {
     const bool current = paneIndex == activePane_ && &t == &panes_[paneIndex].Cur();
     if (!path.empty() && error != 0) {
         const bool driveRoot = path.size() <= 3 && path.size() >= 2 && path[1] == L':';
         if (error == ERROR_NOT_READY || (driveRoot && error != ERROR_ACCESS_DENIED)) {
-            FlashStatus(L"Lecteur " + path.substr(0, 2) + L" non prêt (aucun support inséré ?)");
+            FlashStatus(Fmt(S::DriveNotReadyFmt, path.substr(0, 2).c_str()));
         } else {
-            FlashStatus(L"Introuvable : " + path + L" — " + ErrorText(error));
+            FlashStatus(Fmt(S::NotFoundFmt, path.c_str(), ErrorText(error).c_str()));
         }
     }
     if (t.path.empty()) {
@@ -2612,14 +2723,14 @@ void ExplorerWindow::NavigationFailed(int paneIndex, Tab& t, const std::wstring&
             CloseTab(paneIndex, index);
             return;
         }
-        // Seul onglet du volet : se replier sur le dossier personnel (une seule fois).
+        // Only tab of the pane: fall back to the user's home folder (once).
         const std::wstring profile = KnownFolder(FOLDERID_Profile);
         if (!profile.empty() && !EqualsPath(path, profile)) {
             NavigateTab(t, profile, true);
         }
         return;
     }
-    UpdateTabStrip(paneIndex);  // remet aussi la liste des lecteurs sur le lecteur courant
+    UpdateTabStrip(paneIndex);  // also resets the drive dropdown to the current drive
     if (current) {
         UpdateAddress();
         UpdateStatus();
@@ -2676,8 +2787,8 @@ void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring&
     UpdateTabStrip(paneIndex);
 }
 
-// Précédent / Suivant : les entrées dont le dossier a disparu sont sautées. La vérification se fait
-// sur le thread de résolution ; deux appuis rapides reculent bien de deux crans.
+// Back / Forward: entries whose folder has disappeared are skipped. The check happens
+// on the resolver thread; two quick presses really go back two steps.
 void ExplorerWindow::GoBack() {
     Tab& t = ActiveTab();
     const size_t base = (t.navPending && t.navHistory) ? t.navHistoryFirst : t.historyIndex;
@@ -2773,7 +2884,7 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     int paneIndex = 0;
     Tab* t = nullptr;
     if (!r || !FindTab(r->tabId, &paneIndex, &t) || t->gen != r->gen || t->searchMode || !EqualsPath(r->path, t->path)) {
-        return;  // résultat périmé (navigation, recherche ou onglet fermé entre-temps)
+        return;  // stale result (navigation, search or tab closed in the meantime)
     }
     t->loading = false;
     t->error = r->error;
@@ -2789,7 +2900,7 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
         rp = &restore;
     }
     t->allItems = std::move(r->items);
-    ApplyDirSizes(*t);  // tailles de dossiers déjà calculées : conservées après actualisation
+    ApplyDirSizes(*t);  // folder sizes already computed: kept after a refresh
     ApplyFilterAndSort(paneIndex, *t, rp);
     if (displayed && paneIndex == activePane_) {
         UpdateStatus();
@@ -2806,7 +2917,7 @@ void ExplorerWindow::UpdateChrome() {
     UpdateNavButtons();
     SetSearchBoxText(t.filter);
     const std::wstring title =
-        (t.searchMode ? L"Recherche : " + t.searchQuery : FileNameOf(t.path.empty() ? t.navTarget : t.path)) +
+        (t.searchMode ? Fmt(S::TitleSearchFmt, t.searchQuery.c_str()) : FileNameOf(t.path.empty() ? t.navTarget : t.path)) +
         L" - Native Explorer";
     SetWindowTextW(hwnd_, title.c_str());
     panes_[0].tabs.SetPaneActive(activePane_ == 0);
@@ -2872,7 +2983,7 @@ void ExplorerWindow::UpdateWatches() {
 }
 
 // =================================================================================================
-// Liste
+// List
 // =================================================================================================
 
 void ExplorerWindow::InitList(HWND list) {
@@ -2886,17 +2997,17 @@ void ExplorerWindow::InitList(HWND list) {
     LVCOLUMNW col{};
     col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
     col.fmt = LVCFMT_LEFT;
-    col.pszText = const_cast<LPWSTR>(L"Nom");
+    col.pszText = const_cast<LPWSTR>(T(S::ColName));
     col.cx = Scale(300);
     ListView_InsertColumn(list, kColName, &col);
-    col.pszText = const_cast<LPWSTR>(L"Modifié le");
+    col.pszText = const_cast<LPWSTR>(T(S::ColModified));
     col.cx = Scale(150);
     ListView_InsertColumn(list, kColDate, &col);
-    col.pszText = const_cast<LPWSTR>(L"Type");
+    col.pszText = const_cast<LPWSTR>(T(S::ColType));
     col.cx = Scale(150);
     ListView_InsertColumn(list, kColType, &col);
     col.fmt = LVCFMT_RIGHT;
-    col.pszText = const_cast<LPWSTR>(L"Taille");
+    col.pszText = const_cast<LPWSTR>(T(S::ColSize));
     col.cx = Scale(90);
     ListView_InsertColumn(list, kColSize, &col);
 }
@@ -2943,7 +3054,7 @@ void ExplorerWindow::EnsureColumns(int paneIndex) {
         LVCOLUMNW col{};
         col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
         col.fmt = LVCFMT_LEFT;
-        col.pszText = const_cast<LPWSTR>(L"Dossier");
+        col.pszText = const_cast<LPWSTR>(T(S::ColFolder));
         col.cx = Scale(320);
         ListView_InsertColumn(p.list, kColLocation, &col);
     } else {
@@ -2979,7 +3090,7 @@ void ExplorerWindow::ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState*
     const bool displayed = IsDisplayed(paneIndex, tab);
     SelState captured;
     if (displayed && !restore) {
-        captured = CaptureSelection(paneIndex);  // avant de reconstruire viewItems (indices)
+        captured = CaptureSelection(paneIndex);  // before rebuilding viewItems (indices)
     }
     tab.viewItems.clear();
     tab.viewItems.reserve(tab.allItems.size());
@@ -3009,7 +3120,7 @@ void ExplorerWindow::SortItems(Tab& tab) {
     const bool asc = tab.sortAsc;
     std::stable_sort(tab.viewItems.begin(), tab.viewItems.end(), [&](const FileItem& a, const FileItem& b) {
         if (a.isDir != b.isDir) {
-            return a.isDir;  // dossiers d'abord, quel que soit le sens
+            return a.isDir;  // folders first, whatever the direction
         }
         int cmp = 0;
         switch (col) {
@@ -3029,7 +3140,7 @@ void ExplorerWindow::SortItems(Tab& tab) {
             break;
         }
         if (cmp == 0) {
-            cmp = StrCmpLogicalW(a.name.c_str(), b.name.c_str());  // tri "naturel" : fichier2 < fichier10
+            cmp = StrCmpLogicalW(a.name.c_str(), b.name.c_str());  // "natural" sort: file2 < file10
         }
         return asc ? cmp < 0 : cmp > 0;
     });
@@ -3103,10 +3214,10 @@ void ExplorerWindow::RestoreSelection(int paneIndex, const SelState& state) {
 void ExplorerWindow::ReloadListView(int paneIndex, const SelState* restore) {
     Pane& p = panes_[paneIndex];
     const Tab& t = p.Cur();
-    CancelPendingThumbs(paneIndex);  // les vignettes encore utiles seront redemandées à l'affichage
+    CancelPendingThumbs(paneIndex);  // thumbnails that are still useful will be requested again when displayed
     SendMessageW(p.list, WM_SETREDRAW, FALSE, 0);
-    // Liste virtuelle : la ListView mémorise la sélection par indice, il faut la vider
-    // avant de changer le contenu, puis la restaurer par chemin.
+    // Virtual list: the ListView remembers the selection by index, so it must be cleared
+    // before changing the content, then restored by path.
     ListView_SetItemState(p.list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     ListView_SetItemCountEx(p.list, static_cast<int>(t.viewItems.size()), LVSICF_NOSCROLL);
     if (restore) {
@@ -3189,56 +3300,47 @@ void ExplorerWindow::UpdateStatus() {
     const Tab& t = p.Cur();
     std::wstring left;
     std::wstring right;
-    wchar_t buf[512];
     if (t.navPending && !t.navTarget.empty()) {
-        left = L"Ouverture de " + t.navTarget + L"…";
+        left = Fmt(S::StatusOpeningFmt, t.navTarget.c_str());
     } else if (t.navPending || (t.loading && t.allItems.empty())) {
-        left = L"Chargement…";
+        left = T(S::Loading);
     } else if (t.error && !t.searchMode) {
         left = ErrorText(t.error);
     } else {
-        swprintf_s(buf, L"%d élément(s)  (%d dossier(s), %d fichier(s), %s)", t.dirCount + t.fileCount, t.dirCount,
-                   t.fileCount, FormatSize(t.totalBytes).c_str());
-        left = buf;
+        left = Fmt(S::StatusItemsFmt, t.dirCount + t.fileCount, t.dirCount, t.fileCount, FormatSize(t.totalBytes).c_str());
         const auto sel = SelectedIndices(activePane_);
         if (!sel.empty()) {
             std::uint64_t bytes = 0;
             for (int i : sel) {
                 const FileItem& it = t.viewItems[static_cast<size_t>(i)];
-                if (!it.isDir || it.dirSizeState >= 2) {  // dossiers : seulement si la taille a été calculée
+                if (!it.isDir || it.dirSizeState >= 2) {  // folders: only if their size has been computed
                     bytes += it.size;
                 }
             }
-            swprintf_s(buf, L"   —   %zu sélectionné(s)", sel.size());
-            left += buf;
+            left += Fmt(S::StatusSelectedFmt, sel.size());
             if (bytes > 0) {
                 left += L"  (" + FormatSize(bytes) + L")";
             }
         }
     }
     if (!t.filterError.empty()) {
-        right = t.filterError;  // regex invalide : prioritaire, y compris sur un onglet de recherche
+        right = t.filterError;  // invalid regex: takes priority, including on a search tab
     } else if (t.searchMode) {
         if (t.searching) {
-            swprintf_s(buf, L"Recherche de « %.80s »…  %llu trouvé(s), %llu dossier(s) parcouru(s)",
-                       t.searchQuery.c_str(), static_cast<unsigned long long>(t.searchFound),
-                       static_cast<unsigned long long>(t.searchDirs));
+            right = Fmt(S::StatusSearchingFmt, t.searchQuery.c_str(), static_cast<unsigned long long>(t.searchFound),
+                        static_cast<unsigned long long>(t.searchDirs));
         } else {
-            swprintf_s(buf, L"%llu résultat(s) pour « %.80s » dans %llu dossier(s)%s",
-                       static_cast<unsigned long long>(t.searchFound), t.searchQuery.c_str(),
-                       static_cast<unsigned long long>(t.searchDirs),
-                       t.searchTruncated ? L" — limite de 50 000 atteinte" : L"");
+            right = Fmt(S::StatusSearchDoneFmt, static_cast<unsigned long long>(t.searchFound), t.searchQuery.c_str(),
+                        static_cast<unsigned long long>(t.searchDirs), t.searchTruncated ? T(S::StatusLimitReached) : L"");
         }
-        right = buf;
     } else if (!t.filter.empty()) {
-        right = std::wstring(regex_ ? L"Filtre (regex)" : L"Filtre") + L" : « " + t.filter + L" »   (Échap pour effacer)";
+        right = Fmt(regex_ ? S::StatusFilterRegexFmt : S::StatusFilterFmt, t.filter.c_str());
     } else if (t.hasSpace && t.diskBytes > 0) {
-        right = L"Libre : " + FormatSize(t.freeBytes) + L" sur " + FormatSize(t.diskBytes);
+        right = Fmt(S::StatusFreeFmt, FormatSize(t.freeBytes).c_str(), FormatSize(t.diskBytes).c_str());
     }
     if (fileOps_.Running() > 0) {
         const int n = fileOps_.Running();
-        right = std::to_wstring(n) + (n > 1 ? L" opérations en cours" : L" opération en cours") +
-                (right.empty() ? L"" : L"   —   ") + right;
+        right = Fmt(n > 1 ? S::OpsRunningManyFmt : S::OpsRunningOneFmt, n) + (right.empty() ? L"" : L"   —   ") + right;
     }
     if (!flash_.empty()) {
         left = flash_;
@@ -3263,7 +3365,7 @@ void ExplorerWindow::UpdatePreview() {
     } else {
         preview_.Clear();
     }
-    // Certains gestionnaires d'aperçu prennent le focus : on le rend à la liste.
+    // Some preview handlers take the focus: give it back to the list.
     if (focus && GetFocus() != focus && IsWindow(focus)) {
         SetFocus(focus);
     }
@@ -3296,7 +3398,7 @@ void ExplorerWindow::SetTreeVisible(bool visible) {
 }
 
 // =================================================================================================
-// Vignettes
+// Thumbnails
 // =================================================================================================
 
 bool ExplorerWindow::UsesThumbnails(int paneIndex) const {
@@ -3319,12 +3421,12 @@ void ExplorerWindow::EnsureThumbList(int paneIndex, int size) {
     p.thumbSize = size;
     ListView_SetImageList(p.list, p.thumbList, LVSIL_NORMAL);
     if (old) {
-        ImageList_Destroy(old);  // LVS_SHAREIMAGELISTS : c'est à nous de la détruire
+        ImageList_Destroy(old);  // LVS_SHAREIMAGELISTS: we are responsible for destroying it
     }
     thumbs_.Cancel(paneIndex);
     p.iconMap.clear();
     p.thumbMap.clear();
-    ++p.thumbEpoch;  // les résultats en vol pour l'ancienne taille seront ignorés
+    ++p.thumbEpoch;  // in-flight results for the old size will be ignored
 }
 
 void ExplorerWindow::ResetThumbs(int paneIndex) {
@@ -3361,7 +3463,7 @@ int ExplorerWindow::IconFor(int paneIndex, int systemIndex) {
     if (found != p.iconMap.end()) {
         return found->second;
     }
-    // Recopie l'icône système à la taille de la cellule (la "jumbo" 256 px pour les grandes tailles).
+    // Copies the system icon at the cell size (the 256 px "jumbo" one for large sizes).
     HIMAGELIST src = GetShellImageList(p.thumbSize > 48 ? SHIL_JUMBO : SHIL_EXTRALARGE);
     int index = -1;
     if (HICON icon = ImageList_GetIcon(src, systemIndex, ILD_TRANSPARENT)) {
@@ -3375,10 +3477,10 @@ int ExplorerWindow::IconFor(int paneIndex, int systemIndex) {
 int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
     Pane& p = panes_[paneIndex];
     if (ImageList_GetImageCount(p.thumbList) > kMaxThumbImages) {
-        ResetThumbs(paneIndex);  // borne la mémoire sur les très gros dossiers
+        ResetThumbs(paneIndex);  // caps memory on very large folders
     }
     if (!item.isDir) {
-        // La date de modification fait partie de la clé : une image modifiée est régénérée.
+        // The modification date is part of the key: a modified image is regenerated.
         const ULONGLONG stamp = (static_cast<ULONGLONG>(item.modified.dwHighDateTime) << 32) | item.modified.dwLowDateTime;
         std::wstring key = Lower(item.path) + L"|" + std::to_wstring(stamp);
         const auto found = p.thumbMap.find(key);
@@ -3388,8 +3490,8 @@ int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
             req.epoch = p.thumbEpoch;
             req.path = item.path;
             req.size = p.thumbSize;
-            // Fichiers OneDrive & co. non présents localement : vignette du cache uniquement,
-            // sinon générer la vignette téléchargerait le fichier.
+            // OneDrive & co. files not present locally: cached thumbnail only,
+            // otherwise generating the thumbnail would download the file.
             req.cacheOnly = (item.attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
                                                 FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
             req.key = key;
@@ -3418,13 +3520,13 @@ void ExplorerWindow::OnThumbDone(LPARAM lParam) {
         return;
     }
     if (r->dropped) {
-        p.thumbMap.erase(r->key);  // sera redemandée si l'élément redevient visible
+        p.thumbMap.erase(r->key);  // will be requested again if the item becomes visible again
         return;
     }
     const auto found = p.thumbMap.find(r->key);
     if (found == p.thumbMap.end()) {
         if (r->bitmap) {
-            DeleteObject(r->bitmap);  // annulée entre-temps
+            DeleteObject(r->bitmap);  // cancelled in the meantime
         }
         return;
     }
@@ -3433,15 +3535,15 @@ void ExplorerWindow::OnThumbDone(LPARAM lParam) {
         DeleteObject(r->bitmap);
         if (!thumbRedrawPending_) {
             thumbRedrawPending_ = true;
-            SetTimer(hwnd_, kTimerThumbRedraw, 50, nullptr);  // regroupe les rafraîchissements
+            SetTimer(hwnd_, kTimerThumbRedraw, 50, nullptr);  // coalesces the redraws
         }
     } else {
-        found->second = -1;  // pas de vignette pour ce type : icône
+        found->second = -1;  // no thumbnail for this type: icon
     }
 }
 
 // =================================================================================================
-// Recherche
+// Search
 // =================================================================================================
 
 void ExplorerWindow::OnSearchTextChanged() {
@@ -3456,7 +3558,7 @@ void ExplorerWindow::OnSearchTextChanged() {
                 ApplyFilterAndSort(activePane_, t, nullptr);
             }
         } else {
-            SetTimer(hwnd_, kTimerSearch, 400, nullptr);  // attend la fin de la frappe
+            SetTimer(hwnd_, kTimerSearch, 400, nullptr);  // waits until typing stops
         }
     } else {
         if (t.searchMode) {
@@ -3479,7 +3581,7 @@ void ExplorerWindow::StartSearch(int paneIndex, Tab& tab, const std::wstring& qu
     {
         const NameMatcher check(query, regex_);
         if (!check.Valid()) {
-            // Regex invalide : on ne lance rien, l'erreur est affichée dans la barre d'état.
+            // Invalid regex: nothing is started, the error is shown in the status bar.
             tab.filterError = check.Error();
             if (paneIndex == activePane_) {
                 UpdateStatus();
@@ -3581,7 +3683,7 @@ void ExplorerWindow::OnSearchChunk(LPARAM lParam) {
         }
         t->searchFound = t->allItems.size();
         if (IsDisplayed(paneIndex, *t)) {
-            // Ajout en fin de liste sans re-trier pendant la recherche (la sélection reste stable).
+            // Appended at the end of the list without re-sorting during the search (the selection stays stable).
             ListView_SetItemCountEx(panes_[paneIndex].list, static_cast<int>(t->viewItems.size()),
                                     LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL);
         }
@@ -3609,13 +3711,17 @@ void ExplorerWindow::OnSearchDone(LPARAM lParam) {
     }
 }
 
+void ExplorerWindow::UpdateSearchCue() {
+    SendMessageW(address_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(T(S::CuePath)));
+    const S cue = recursive_ ? (regex_ ? S::CueSearchRegex : S::CueSearch) : (regex_ ? S::CueFilterRegex : S::CueFilter);
+    SendMessageW(search_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(T(cue)));
+}
+
 void ExplorerWindow::SetRecursive(bool on) {
     recursive_ = on;
     Button_SetCheck(chkRecursive_, on ? BST_CHECKED : BST_UNCHECKED);
     InvalidateRect(chkRecursive_, nullptr, FALSE);
-    SendMessageW(search_, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(on ? (regex_ ? L"Regex dans les sous-dossiers" : L"Rechercher dans les sous-dossiers")
-                                             : (regex_ ? L"Filtrer par regex" : L"Filtrer le dossier (*.jpg;*.png)")));
+    UpdateSearchCue();
     KillTimer(hwnd_, kTimerSearch);
     Tab& t = ActiveTab();
     if (on && !t.filter.empty()) {
@@ -3630,9 +3736,9 @@ void ExplorerWindow::SetRegex(bool on) {
     Button_SetCheck(chkRegex_, on ? BST_CHECKED : BST_UNCHECKED);
     InvalidateRect(chkRegex_, nullptr, FALSE);
     UpdateMenuChecks();
-    // Réapplique le filtre ou relance la recherche avec la nouvelle syntaxe.
+    // Reapplies the filter or restarts the search with the new syntax.
     const bool searching = ActiveTab().searchMode;
-    SetRecursive(recursive_);  // met à jour l'invite ; relance la recherche si besoin
+    SetRecursive(recursive_);  // updates the cue banner; restarts the search if needed
     Tab& t = ActiveTab();
     if (!searching && !t.searchMode) {
         ApplyFilterAndSort(activePane_, t, nullptr);
@@ -3650,7 +3756,7 @@ void ExplorerWindow::SetSearchBoxText(const std::wstring& text) {
 }
 
 // =================================================================================================
-// Arborescence
+// Tree
 // =================================================================================================
 
 void ExplorerWindow::InitTree() {
@@ -3663,8 +3769,8 @@ void ExplorerWindow::InitTree() {
     }
     const std::wstring profile = KnownFolder(FOLDERID_Profile);
     const int favIcon = profile.empty() ? pcIcon : GetRealIconIndex(profile);
-    HTREEITEM fav = AddTreeItem(TVI_ROOT, L"Favoris", L"", true, kTreeFavorites, favIcon);
-    HTREEITEM pc = AddTreeItem(TVI_ROOT, L"Ce PC", L"", true, kTreeThisPC, pcIcon);
+    HTREEITEM fav = AddTreeItem(TVI_ROOT, T(S::TreeFavorites), L"", true, kTreeFavorites, favIcon);
+    HTREEITEM pc = AddTreeItem(TVI_ROOT, T(S::TreeThisPC), L"", true, kTreeThisPC, pcIcon);
     TreeView_Expand(tree_, fav, TVE_EXPAND);
     TreeView_Expand(tree_, pc, TVE_EXPAND);
 }
@@ -3681,7 +3787,7 @@ HTREEITEM ExplorerWindow::AddTreeItem(HTREEITEM parent, const std::wstring& titl
     ins.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_CHILDREN;
     ins.item.pszText = const_cast<LPWSTR>(title.c_str());
     ins.item.lParam = reinterpret_cast<LPARAM>(node);
-    ins.item.cChildren = hasChildren ? 1 : 0;  // peuplé à l'ouverture (TVN_ITEMEXPANDING)
+    ins.item.cChildren = hasChildren ? 1 : 0;  // populated on expansion (TVN_ITEMEXPANDING)
     ins.item.iImage = icon;
     ins.item.iSelectedImage = icon;
     HTREEITEM item = TreeView_InsertItem(tree_, &ins);
@@ -3702,33 +3808,25 @@ void ExplorerWindow::PopulateTreeChildren(HTREEITEM item) {
     static const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
     int added = 0;
     if (node->kind == kTreeFavorites) {
-        struct Fav {
-            const KNOWNFOLDERID* id;
-            const wchar_t* name;
-        };
-        const Fav favs[] = {{&FOLDERID_Profile, L"Dossier personnel"}, {&FOLDERID_Desktop, L"Bureau"},
-                            {&FOLDERID_Downloads, L"Téléchargements"},   {&FOLDERID_Documents, L"Documents"},
-                            {&FOLDERID_Pictures, L"Images"},             {&FOLDERID_Music, L"Musique"},
-                            {&FOLDERID_Videos, L"Vidéos"}};
-        for (const auto& f : favs) {
+        for (const auto& f : kFavorites) {
             const std::wstring p = KnownFolder(*f.id);
             if (!p.empty()) {
-                AddTreeItem(item, f.name, p, true, kTreeFolder, GetRealIconIndex(p));
+                AddTreeItem(item, T(f.name), p, true, kTreeFolder, GetRealIconIndex(p));
                 ++added;
             }
         }
     } else if (node->kind == kTreeThisPC) {
-        // Liste des lecteurs obtenue en arrière-plan (QueryDrives) ; mise à jour par UpdateTreeDrives.
+        // Drive list obtained in the background (QueryDrives); updated by UpdateTreeDrives.
         for (const auto& d : drives_) {
             AddTreeItem(item, d.label, d.root, true, kTreeFolder, d.icon);
             ++added;
         }
         if (added == 0) {
-            return;  // liste pas encore reçue : garder le bouton d'expansion
+            return;  // list not received yet: keep the expand button
         }
     } else if (node->kind == kTreeFolder) {
-        // Sous-dossiers énumérés en arrière-plan (lecteur réseau lent, disque en veille…) :
-        // « Chargement… » en attendant, remplacé dans OnTreeChildren.
+        // Subfolders enumerated in the background (slow network drive, sleeping disk…):
+        // "Loading…" meanwhile, replaced in OnTreeChildren.
         auto* job = new TreeJob();
         job->hwnd = hwnd_;
         job->nodeId = node->id;
@@ -3740,11 +3838,11 @@ void ExplorerWindow::PopulateTreeChildren(HTREEITEM item) {
             return;
         }
         node->loading = true;
-        AddTreeItem(item, L"Chargement…", L"", false, kTreeLoading, folderIcon);
+        AddTreeItem(item, T(S::Loading), L"", false, kTreeLoading, folderIcon);
         return;
     }
     if (added == 0) {
-        // Plus de bouton d'expansion sur un dossier sans sous-dossier.
+        // No expand button on a folder without subfolders.
         TVITEMW tv{};
         tv.mask = TVIF_CHILDREN | TVIF_HANDLE;
         tv.hItem = item;
@@ -3760,7 +3858,7 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
     }
     const auto found = treeItems_.find(r->nodeId);
     if (found == treeItems_.end()) {
-        return;  // nœud supprimé entre-temps (lecteur retiré…)
+        return;  // node deleted in the meantime (drive removed…)
     }
     const HTREEITEM item = found->second;
     TreeNode* node = NodeOf(tree_, item);
@@ -3769,7 +3867,7 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
     }
     node->loading = false;
     static const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
-    ignoreTreeSel_ = true;  // retirer « Chargement… » ne doit pas déclencher de navigation
+    ignoreTreeSel_ = true;  // removing "Loading…" must not trigger a navigation
     SendMessageW(tree_, WM_SETREDRAW, FALSE, 0);
     std::vector<HTREEITEM> placeholders;
     for (HTREEITEM c = TreeView_GetChild(tree_, item); c; c = TreeView_GetNextSibling(tree_, c)) {
@@ -3785,7 +3883,7 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
         TreeView_DeleteItem(tree_, c);
     }
     if (r->dirs.empty()) {
-        // Plus de bouton d'expansion sur un dossier sans sous-dossier.
+        // No expand button on a folder without subfolders.
         TVITEMW tv{};
         tv.mask = TVIF_CHILDREN | TVIF_HANDLE;
         tv.hItem = item;
@@ -3797,7 +3895,7 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
     ignoreTreeSel_ = false;
     if (!treeSyncTarget_.empty()) {
         const std::wstring target = treeSyncTarget_;
-        SyncTreeToPath(target);  // poursuit la descente vers le dossier courant
+        SyncTreeToPath(target);  // continues descending toward the current folder
     }
 }
 
@@ -3818,12 +3916,12 @@ std::wstring ExplorerWindow::TreeItemPath(HTREEITEM item) const {
     return n ? n->path : std::wstring();
 }
 
-// Sélectionne le dossier courant dans l'arbre en dépliant ses parents. Les niveaux pas encore
-// chargés le sont en arrière-plan : la descente reprend à chaque réponse (OnTreeChildren).
+// Selects the current folder in the tree by expanding its parents. Levels that are not
+// loaded yet are loaded in the background: the descent resumes on each answer (OnTreeChildren).
 void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
     if (!treeVisible_) {
         treeSyncTarget_.clear();
-        return;  // synchronisé quand l'arbre est réaffiché (évite d'énumérer pour rien)
+        return;  // synchronized when the tree is shown again (avoids enumerating for nothing)
     }
     treeSyncTarget_ = path;
     ignoreTreeSel_ = true;
@@ -3841,7 +3939,7 @@ void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
             TreeView_Expand(tree_, cur, TVE_EXPAND);
             const TreeNode* n = NodeOf(tree_, cur);
             if (n && n->loading) {
-                waiting = true;  // reprise dans OnTreeChildren
+                waiting = true;  // resumed in OnTreeChildren
                 break;
             }
             size_t next = path.find(L'\\', start);
@@ -3853,14 +3951,14 @@ void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
         }
     }
     if (waiting) {
-        TreeView_SelectItem(tree_, nullptr);  // pas de sélection obsolète pendant le chargement
+        TreeView_SelectItem(tree_, nullptr);  // no stale selection while loading
     } else {
         treeSyncTarget_.clear();
         if (cur) {
             TreeView_SelectItem(tree_, cur);
             TreeView_EnsureVisible(tree_, cur);
         } else {
-            TreeView_SelectItem(tree_, nullptr);  // pas de sélection obsolète dans l'arbre
+            TreeView_SelectItem(tree_, nullptr);  // no stale selection in the tree
         }
     }
     ignoreTreeSel_ = false;
@@ -3885,21 +3983,21 @@ void ExplorerWindow::OpenSelection() {
         if (it.isDir) {
             Navigate(activePane_, it.path, true);
         } else if (_wcsicmp(PathFindExtensionW(it.path.c_str()), L".lnk") == 0) {
-            // Raccourci : sa cible (éventuellement réseau) est vérifiée en arrière-plan ; un dossier
-            // s'ouvre ici, tout autre raccourci est lancé normalement.
+            // Shortcut: its target (possibly on the network) is checked in the background; a folder
+            // opens here, any other shortcut is launched normally.
             Navigate(activePane_, it.path, true);
         } else {
             OpenPath(it.path, false);
         }
         return;
     }
-    // Sélection multiple : dossiers dans de nouveaux onglets, fichiers avec leur application.
+    // Multiple selection: folders in new tabs, files with their application.
     std::vector<FileItem> items;
     for (int i : idx) {
         items.push_back(t.viewItems[static_cast<size_t>(i)]);
     }
     if (items.size() > kMaxOpenAtOnce &&
-        MessageBoxW(hwnd_, (L"Ouvrir " + std::to_wstring(items.size()) + L" éléments ?").c_str(), L"Native Explorer",
+        MessageBoxW(hwnd_, Fmt(S::OpenManyFmt, items.size()).c_str(), L"Native Explorer",
                     MB_ICONQUESTION | MB_YESNO) != IDYES) {
         return;
     }
@@ -3924,8 +4022,8 @@ void ExplorerWindow::RenameSelection() {
 }
 
 void ExplorerWindow::DeleteSelection(bool permanent) {
-    // Les raccourcis agissaient sur la sélection de la liste même quand le focus était dans
-    // l'arborescence (Suppr dans l'arbre supprimait les fichiers sélectionnés à droite).
+    // The shortcuts used to act on the list's selection even when the focus was in
+    // the tree (Del in the tree deleted the files selected on the right).
     if (!ListHasFocus()) {
         MessageBeep(MB_OK);
         return;
@@ -3972,7 +4070,7 @@ void ExplorerWindow::NewFolder() {
         MessageBeep(MB_ICONWARNING);
         return;
     }
-    // Sélectionne le nouveau dossier et lance le renommage dès qu'il apparaît.
+    // Selects the new folder and starts renaming it as soon as it appears.
     t.saved = SelState{};
     t.saved.selected.push_back(created);
     t.saved.focused = created;
@@ -4050,11 +4148,11 @@ std::wstring ExplorerWindow::DropDirectory(int paneIndex, POINT screenPt) {
     if (dir.empty() && highlight < 0 && !t.searchMode) {
         dir = t.path;
     }
-    // Déposer dans le dossier d'origine du glisser : rien à faire.
+    // Dropping into the drag's source folder: nothing to do.
     if (highlight < 0 && dragSourcePane_ >= 0 && !dragSourceDir_.empty() && EqualsPath(dir, dragSourceDir_)) {
         dir.clear();
     }
-    // Un dossier ne peut pas être déposé dans lui-même ni dans un de ses sous-dossiers.
+    // A folder cannot be dropped into itself or into one of its subfolders.
     for (const auto& d : dragPaths_) {
         if (!dir.empty() && IsSameOrInside(d, dir)) {
             dir.clear();
@@ -4077,7 +4175,7 @@ void ExplorerWindow::DropCompleted(int /*paneIndex*/) {
 }
 
 // =================================================================================================
-// Opérations de fichiers en arrière-plan
+// Background file operations
 // =================================================================================================
 
 namespace {
@@ -4091,7 +4189,7 @@ std::wstring PathKey(const std::wstring& path) {
 bool ExplorerWindow::StartFileOp(FileOpRequest request) {
     if (request.kind == FileOpKind::Copy || request.kind == FileOpKind::Move) {
         if (request.destDir.empty() || FilterSources(request.kind, request.sources, request.destDir).empty()) {
-            MessageBeep(MB_OK);  // rien à faire (déplacement vers le même dossier, dossier dans lui-même)
+            MessageBeep(MB_OK);  // nothing to do (move into the same folder, folder into itself)
             return false;
         }
     }
@@ -4099,7 +4197,7 @@ bool ExplorerWindow::StartFileOp(FileOpRequest request) {
         return false;
     }
     if (!fileOps_.Start(hwnd_, std::move(request))) {
-        MessageBoxW(hwnd_, L"Impossible de démarrer l'opération (ressources insuffisantes).", L"Native Explorer",
+        MessageBoxW(hwnd_, T(S::OpStartFailed), L"Native Explorer",
                     MB_ICONERROR | MB_OK);
         return false;
     }
@@ -4108,9 +4206,9 @@ bool ExplorerWindow::StartFileOp(FileOpRequest request) {
 }
 
 void ExplorerWindow::UpdateOpsState() {
-    // Windows prévient l'utilisateur au lieu de couper une copie en cours lors de l'arrêt.
+    // Windows warns the user instead of cutting a running copy short at shutdown.
     if (fileOps_.Running() > 0) {
-        ShutdownBlockReasonCreate(hwnd_, L"Native Explorer : copie ou déplacement de fichiers en cours");
+        ShutdownBlockReasonCreate(hwnd_, T(S::ShutdownReason));
     } else {
         ShutdownBlockReasonDestroy(hwnd_);
     }
@@ -4124,7 +4222,7 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
         const FileOpRequest& req = r->request;
         const bool ok = SUCCEEDED(r->hr) && !r->aborted && !r->nothingToDo;
 
-        // Couper/coller : vider le presse-papiers seulement s'il contient encore ce qui a été collé.
+        // Cut/paste: empty the clipboard only if it still holds what was pasted.
         if (req.kind == FileOpKind::Move && req.clipboardSeq != 0 && ok &&
             GetClipboardSequenceNumber() == req.clipboardSeq && OpenClipboard(hwnd_)) {
             EmptyClipboard();
@@ -4144,7 +4242,7 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
             for (int k = 0; k < static_cast<int>(p.tabList.size()); ++k) {
                 Tab& t = *p.tabList[static_cast<size_t>(k)];
                 if (t.searchMode) {
-                    // Résultats de recherche : on retire seulement les éléments déplacés/supprimés.
+                    // Search results: only the moved/deleted items are removed.
                     if (!removed.empty()) {
                         const size_t before = t.allItems.size();
                         t.allItems.erase(std::remove_if(t.allItems.begin(), t.allItems.end(),
@@ -4173,11 +4271,9 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
         }
 
         if (r->aborted) {
-            FlashStatus(L"Opération interrompue");
+            FlashStatus(T(S::OpInterrupted));
         } else if (FAILED(r->hr) && r->hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-            wchar_t buf[96];
-            swprintf_s(buf, L"Échec de l'opération (code 0x%08X)", static_cast<unsigned>(r->hr));
-            FlashStatus(buf);
+            FlashStatus(Fmt(S::OpFailedFmt, static_cast<unsigned>(r->hr)));
         }
     }
     UpdateOpsState();
@@ -4197,7 +4293,7 @@ void ExplorerWindow::PushUndo(UndoRecord record) {
 void ExplorerWindow::UndoLast() {
     if (undo_.empty()) {
         MessageBeep(MB_OK);
-        FlashStatus(L"Rien à annuler");
+        FlashStatus(T(S::NothingToUndo));
         return;
     }
     const UndoRecord& rec = undo_.back();
@@ -4205,7 +4301,7 @@ void ExplorerWindow::UndoLast() {
     req.isUndo = true;
     switch (rec.type) {
     case UndoType::RecycleCreated: {
-        // Annuler une copie = mettre les copies à la Corbeille (jamais de suppression définitive).
+        // Undoing a copy = sending the copies to the Recycle Bin (never a permanent delete).
         for (const auto& it : rec.items) {
             if (GetFileAttributesW(it.src.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 req.sources.push_back(it.src);
@@ -4214,12 +4310,11 @@ void ExplorerWindow::UndoLast() {
         if (req.sources.empty()) {
             undo_.pop_back();
             UpdateMenuChecks();
-            FlashStatus(L"Les éléments copiés n'existent plus : rien à annuler");
+            FlashStatus(T(S::UndoCopiesGone));
             return;
         }
-        const std::wstring text = L"Annuler " + rec.label + L" ?\n\n" + std::to_wstring(req.sources.size()) +
-                                  L" élément(s) créé(s) par la copie seront placés dans la Corbeille.";
-        if (MessageBoxW(hwnd_, text.c_str(), L"Annuler", MB_ICONQUESTION | MB_YESNO) != IDYES) {
+        const std::wstring text = Fmt(S::UndoCopyConfirmFmt, UndoText(rec).c_str(), req.sources.size());
+        if (MessageBoxW(hwnd_, text.c_str(), T(S::UndoTitle), MB_ICONQUESTION | MB_YESNO) != IDYES) {
             return;
         }
         req.kind = FileOpKind::Recycle;
@@ -4280,10 +4375,10 @@ bool ExplorerWindow::ShowMultiFolderMenu(int paneIndex, const std::vector<std::w
     const bool sameParent = std::all_of(paths.begin(), paths.end(),
                                         [&](const std::wstring& p) { return EqualsPath(ParentPath(p), parent); });
     if (sameParent) {
-        return false;  // menu du Shell complet
+        return false;  // full Shell menu
     }
-    // Éléments de dossiers différents (résultats de recherche) : le menu du Shell n'agirait que sur
-    // une partie de la sélection. Ce menu-ci agit toujours sur TOUS les éléments.
+    // Items from different folders (search results): the Shell menu would only act on part
+    // of the selection. This menu always acts on ALL the items.
     Tab& t = panes_[paneIndex].Cur();
     std::vector<std::wstring> dirs;
     for (int i : SelectedIndices(paneIndex)) {
@@ -4295,19 +4390,18 @@ bool ExplorerWindow::ShowMultiFolderMenu(int paneIndex, const std::vector<std::w
     if (!menu) {
         return true;
     }
-    const std::wstring count = L" (" + std::to_wstring(paths.size()) + L" éléments)";
-    AppendMenuW(menu, MF_STRING, kMfOpen, L"Ouvrir");
+    AppendMenuW(menu, MF_STRING, kMfOpen, T(S::MenuOpen));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMfCut, L"Couper");
-    AppendMenuW(menu, MF_STRING, kMfCopy, L"Copier");
-    AppendMenuW(menu, MF_STRING, kMfDelete, (L"Supprimer" + count).c_str());
+    AppendMenuW(menu, MF_STRING, kMfCut, T(S::MenuCut));
+    AppendMenuW(menu, MF_STRING, kMfCopy, T(S::MenuCopy));
+    AppendMenuW(menu, MF_STRING, kMfDelete, Fmt(S::MenuDeleteFmt, paths.size()).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMfCopyPath, L"Copier le chemin");
+    AppendMenuW(menu, MF_STRING, kMfCopyPath, T(S::MenuCopyPath));
     if (!dirs.empty()) {
-        AppendMenuW(menu, MF_STRING, kMfFolderSize, L"Calculer la taille");
+        AppendMenuW(menu, MF_STRING, kMfFolderSize, T(S::MenuComputeSize));
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMfProperties, L"Propriétés");
+    AppendMenuW(menu, MF_STRING, kMfProperties, T(S::MenuProperties));
     const UINT cmd = static_cast<UINT>(
         TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, hwnd_, nullptr));
     const bool shift = GetKeyState(VK_SHIFT) < 0;
@@ -4345,7 +4439,7 @@ void ExplorerWindow::FlashStatus(const std::wstring& text) {
 }
 
 // =================================================================================================
-// Lecteurs
+// Drives
 // =================================================================================================
 
 namespace {
@@ -4387,7 +4481,7 @@ void ExplorerWindow::RefreshDrives() {
 void ExplorerWindow::OnDrivesDone(LPARAM lParam) {
     std::unique_ptr<DrivesResult> r(reinterpret_cast<DrivesResult*>(lParam));
     if (!r || r->gen != drivesGen_) {
-        return;  // une requête plus récente est en cours
+        return;  // a newer request is in progress
     }
     drives_ = std::move(r->drives);
     bool dropped = false;
@@ -4397,7 +4491,7 @@ void ExplorerWindow::OnDrivesDone(LPARAM lParam) {
         }
     }
     if (dropped) {
-        // Reconstruire une liste ouverte la refermerait : on met à jour les textes seulement.
+        // Rebuilding an open list would close it: only the texts are updated.
         drivesDirty_ = true;
         for (const auto& p : panes_) {
             InvalidateRect(p.drives, nullptr, FALSE);
@@ -4444,7 +4538,7 @@ void ExplorerWindow::UpdateDriveCombo(int paneIndex) {
         }
     }
     if (static_cast<int>(SendMessageW(p.drives, CB_GETCURSEL, 0, 0)) != sel) {
-        SendMessageW(p.drives, CB_SETCURSEL, static_cast<WPARAM>(sel), 0);  // pas de notification envoyée
+        SendMessageW(p.drives, CB_SETCURSEL, static_cast<WPARAM>(sel), 0);  // no notification is sent
     }
 }
 
@@ -4454,8 +4548,8 @@ void ExplorerWindow::NavigateToDrive(int paneIndex, int comboIndex) {
         return;
     }
     SetActivePane(paneIndex, false);
-    // Vérifié en arrière-plan : « lecteur non prêt » (lecteur vide) est signalé dans la barre
-    // d'état et la liste revient sur le lecteur courant (NavigationFailed).
+    // Checked in the background: "drive not ready" (empty drive) is reported in the status
+    // bar and the dropdown goes back to the current drive (NavigationFailed).
     Navigate(paneIndex, root, true);
 }
 
@@ -4494,7 +4588,7 @@ void ExplorerWindow::UpdateTreeDrives() {
             prev = child;
         }
     }
-    // Lecteurs retirés (clé USB débranchée…).
+    // Removed drives (USB stick unplugged…).
     std::vector<HTREEITEM> gone;
     for (HTREEITEM c = TreeView_GetChild(tree_, pc); c; c = TreeView_GetNextSibling(tree_, c)) {
         const TreeNode* n = NodeOf(tree_, c);
@@ -4539,7 +4633,7 @@ bool ExplorerWindow::OnDriveDrawItem(const DRAWITEMSTRUCT* dis) {
     SetBkMode(hdc, TRANSPARENT);
     int x = rc.left + Scale(4);
     if (di < 0) {
-        // Chemin réseau UNC ou dossier sans lettre de lecteur.
+        // UNC network path or folder without a drive letter.
         SetTextColor(hdc, pal.subtext);
         RECT t{x, rc.top, rc.right - Scale(2), rc.bottom};
         DrawTextW(hdc, field ? L"\\\\" : root.c_str(), -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -4559,9 +4653,9 @@ bool ExplorerWindow::OnDriveDrawItem(const DRAWITEMSTRUCT* dis) {
     } else {
         std::wstring right;
         if (!d.ready) {
-            right = L"aucun support";
+            right = T(S::DriveNoMedia);
         } else if (d.hasSpace) {
-            right = FormatSize(d.freeBytes) + L" libres sur " + FormatSize(d.totalBytes);
+            right = Fmt(S::DriveFreeFmt, FormatSize(d.freeBytes).c_str(), FormatSize(d.totalBytes).c_str());
         }
         RECT measure{};
         DrawTextW(hdc, right.c_str(), -1, &measure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
@@ -4579,7 +4673,7 @@ bool ExplorerWindow::OnDriveDrawItem(const DRAWITEMSTRUCT* dis) {
 }
 
 // =================================================================================================
-// Tailles de dossiers
+// Folder sizes
 // =================================================================================================
 
 void ExplorerWindow::StartDirSizes(int paneIndex, Tab& tab, const std::vector<std::wstring>& dirs) {
@@ -4622,7 +4716,7 @@ void ExplorerWindow::CancelDirSizes(Tab& tab) {
         tab.sizeCancel->store(true);
         tab.sizeCancel.reset();
     }
-    ++tab.sizeGen;  // résultats encore en vol ignorés
+    ++tab.sizeGen;  // results still in flight are ignored
     for (auto it = tab.dirSizes.begin(); it != tab.dirSizes.end();) {
         it = (it->second.state == 1) ? tab.dirSizes.erase(it) : std::next(it);
     }
@@ -4671,7 +4765,7 @@ void ExplorerWindow::ApplyDirSizes(Tab& tab) {
 }
 
 // =================================================================================================
-// Aide
+// Help
 // =================================================================================================
 
 void ExplorerWindow::ShowHelp(int id) {
@@ -4679,77 +4773,16 @@ void ExplorerWindow::ShowHelp(int id) {
     std::wstring text;
     switch (id) {
     case IDM_HELP_SHORTCUTS:
-        title = L"Raccourcis clavier";
-        text =
-            L"NAVIGATION\n"
-            L"Alt+Gauche / Alt+Droite\tPrécédent / Suivant\n"
-            L"Alt+Haut, Retour arrière\tDossier parent\n"
-            L"Ctrl+L, Alt+D\t\tBarre d'adresse\n"
-            L"Alt+F1 / Alt+F2\t\tLecteur du panneau gauche / droit\n"
-            L"F5\t\t\tActualiser\n\n"
-            L"ONGLETS ET PANNEAUX\n"
-            L"Ctrl+T / Ctrl+W\t\tNouvel onglet / Fermer l'onglet\n"
-            L"Ctrl+Tab, Ctrl+Maj+Tab\tOnglet suivant / précédent\n"
-            L"F9\t\t\tDouble panneau\n"
-            L"Tab\t\t\tChanger de panneau\n"
-            L"Ctrl+Maj+E\t\tArborescence\n"
-            L"Alt+P\t\t\tVolet d'aperçu\n\n"
-            L"FICHIERS\n"
-            L"Ctrl+C / Ctrl+X / Ctrl+V\tCopier / Couper / Coller\n"
-            L"Ctrl+Z\t\t\tAnnuler la dernière opération\n"
-            L"F6 / Maj+F6\t\tCopier / Déplacer vers l'autre panneau\n"
-            L"F2\t\t\tRenommer\n"
-            L"Suppr / Maj+Suppr\tCorbeille / Suppression définitive\n"
-            L"Ctrl+Maj+N\t\tNouveau dossier\n"
-            L"Ctrl+Maj+C\t\tCopier le chemin\n"
-            L"Ctrl+Maj+S\t\tCalculer la taille des dossiers\n"
-            L"Alt+Entrée\t\tPropriétés\n\n"
-            L"RECHERCHE ET AFFICHAGE\n"
-            L"Ctrl+F, Ctrl+E\t\tFiltrer le dossier\n"
-            L"Ctrl+Maj+F\t\tRecherche dans les sous-dossiers\n"
-            L"Ctrl+Maj+R\t\tExpressions régulières\n"
-            L"Échap\t\t\tArrêter / effacer la recherche\n"
-            L"Ctrl+H\t\t\tFichiers cachés\n"
-            L"Ctrl+Maj+2 … 6, Ctrl+molette\tMode d'affichage";
+        title = T(S::HelpShortcutsTitle);
+        text = T(S::HelpShortcuts);
         break;
     case IDM_HELP_SEARCH:
-        title = L"Syntaxe de recherche";
-        text =
-            L"La zone de recherche filtre le dossier courant. Avec « Sous-dossiers », la recherche "
-            L"parcourt toute l'arborescence en arrière-plan (50 000 résultats au plus).\n\n"
-            L"MODE NORMAL\n"
-            L"rapport\t\tnoms contenant « rapport »\n"
-            L"*.pdf\t\tnoms se terminant par .pdf\n"
-            L"photo??.jpg\t? = un caractère quelconque\n"
-            L"*.jpg;*.png\tplusieurs motifs séparés par « ; »\n\n"
-            L"TYPE D'ÉLÉMENT (préfixe, dans les deux modes)\n"
-            L"file:rapport\tfichiers seulement (aussi « fichier: »)\n"
-            L"dir:photo*\tdossiers seulement (aussi « dossier: »)\n"
-            L"dir:\t\ttous les dossiers\n\n"
-            L"OPTIONS (n'importe où, combinables, fichiers seulement)\n"
-            L"ext:pdf\t\textension (plusieurs : ext:jpg,png)\n"
-            L"taille:>100Mo\tplus de 100 Mo (aussi <, >=, <=)\n"
-            L"taille:1Mo-1Go\tentre deux tailles\n"
-            L"taille:5Mo\tde 5 Mo à moins de 6 Mo\n"
-            L"taille:vide\tfichiers vides\n"
-            L"Unités : o, Ko, Mo, Go, To (base 1024). Ex. : rapport ext:pdf taille:>1Mo\n\n"
-            L"MODE REGEX (bouton « .* » ou Ctrl+Maj+R)\n"
-            L"Expressions régulières ECMAScript, sans distinction de casse, cherchées dans le nom :\n"
-            L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"
-            L"\\.(mp4|mkv|avi)$\tvidéos\n"
-            L"^(?!.*\\.tmp$)\t\ttout sauf les .tmp\n"
-            L"\\d{4}-\\d{2}-\\d{2}\tune date AAAA-MM-JJ dans le nom\n\n"
-            L"Une expression invalide est signalée dans la barre d'état.";
+        title = T(S::HelpSearchTitle);
+        text = T(S::HelpSearch);
         break;
     default:
-        title = L"À propos de Native Explorer";
-        text =
-            L"Native Explorer — version " APP_VERSION_WSTR L"\n\n"
-            L"Explorateur de fichiers natif pour Windows (Win32, C++20).\n"
-            L"Onglets, double panneau, aperçu, recherche récursive avec expressions régulières, "
-            L"opérations sur les fichiers en arrière-plan avec annulation (Ctrl+Z).\n\n"
-            L"Les copies, déplacements et suppressions utilisent le moteur de copie de Windows "
-            L"(IFileOperation) : mêmes dialogues de conflit et de progression que l'Explorateur.";
+        title = T(S::HelpAboutTitle);
+        text = Fmt(S::HelpAboutFmt, APP_VERSION_WSTR);
         break;
     }
     MessageBoxW(hwnd_, text.c_str(), title, MB_ICONINFORMATION | MB_OK);

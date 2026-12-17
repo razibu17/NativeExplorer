@@ -8,20 +8,20 @@ struct ThumbRequest {
     std::wstring path;
     std::wstring key;
     int size = 0;
-    bool cacheOnly = false;  // fichiers cloud non présents localement : pas de téléchargement
+    bool cacheOnly = false;  // cloud files not present locally: no download
 };
 
-// Résultat posté avec WM_THUMB_DONE (lParam). Le destinataire libère l'objet et le bitmap.
+// Result posted with WM_THUMB_DONE (lParam). The receiver frees the object and the bitmap.
 struct ThumbResult {
     int pane = 0;
     std::uint32_t epoch = 0;
     std::wstring key;
-    HBITMAP bitmap = nullptr;  // DIB 32 bits prémultipliée size x size, ou nullptr si pas de vignette
-    bool dropped = false;      // requête abandonnée (file pleine) : à redemander plus tard
+    HBITMAP bitmap = nullptr;  // premultiplied 32-bit DIB of size x size, or nullptr if there is no thumbnail
+    bool dropped = false;      // request dropped (queue full): ask again later
 };
 
-// Génère les vignettes sur un thread dédié. Les extracteurs de vignettes du Shell
-// s'exécutent isolés hors processus (comportement par défaut de Windows).
+// Generates thumbnails on a dedicated thread. The Shell's thumbnail extractors
+// run isolated out of process (Windows' default behavior).
 class ThumbnailLoader {
 public:
     ThumbnailLoader();

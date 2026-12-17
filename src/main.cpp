@@ -13,8 +13,8 @@
 
 namespace {
 
-// Chemin de départ : premier argument. Accepte aussi la syntaxe de l'Explorateur
-// ("/select,chemin", "/e,chemin", "/root,chemin") pour pouvoir le remplacer.
+// Start path: first argument. Also accepts Explorer's syntax
+// ("/select,path", "/e,path", "/root,path") so it can replace it.
 std::wstring StartPathFromCommandLine() {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -37,10 +37,10 @@ std::wstring StartPathFromCommandLine() {
     return path;
 }
 
-// Raccourcis autorisés même quand le focus est dans une zone de saisie.
+// Shortcuts allowed even when the focus is in an edit box.
 bool AllowAcceleratorInEdit(const MSG& msg) {
     if (msg.message == WM_SYSKEYDOWN) {
-        return true;  // Alt+… (Précédent, Suivant, Aperçu…)
+        return true;  // Alt+… (Back, Forward, Preview…)
     }
     if (msg.message != WM_KEYDOWN) {
         return false;
@@ -72,10 +72,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 1;
     }
 
-    // Les DLL ne sont chargées que depuis System32 (pas depuis le dossier courant).
+    // DLLs are loaded only from System32 (never from the current folder).
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-    // Pas de boîte système « Il n'y a pas de disque dans le lecteur » en touchant un lecteur
-    // de cartes ou un DVD vide : l'appel échoue simplement (géré par l'application).
+    // No system "There is no disk in the drive" box when touching an empty card
+    // reader or DVD drive: the call simply fails (handled by the application).
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 
     INITCOMMONCONTROLSEX icc{};
@@ -90,7 +90,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 1;
     }
 
-    // Allouée sur le tas : l'objet doit survivre à la fenêtre (messages tardifs).
+    // Allocated on the heap: the object must outlive the window (late messages).
     auto window = std::make_unique<ExplorerWindow>();
     if (!window->Create(instance, show, StartPathFromCommandLine())) {
         OleUninitialize();
@@ -105,7 +105,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (focus) {
             GetClassNameW(focus, cls, 32);
         }
-        // Liste des lecteurs : Échap, Entrée et les lettres doivent rester à la liste déroulante.
+        // Drive dropdown: Esc, Enter and letters must stay with the dropdown.
         const bool inEdit = _wcsicmp(cls, L"Edit") == 0 || _wcsicmp(cls, L"ComboBox") == 0;
         bool translated = false;
         if (accel && IsWindow(window->Hwnd()) && (!inEdit || AllowAcceleratorInEdit(msg))) {
