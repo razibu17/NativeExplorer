@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.1**
+**Version 0.2**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies.
