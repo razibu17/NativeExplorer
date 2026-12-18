@@ -182,6 +182,7 @@ NE_STR(HelpShortcuts,
        L"Esc\t\t\tStop / clear the search\n"
        L"Ctrl+H\t\t\tHidden files\n"
        L"Ctrl+Shift+2 … 6, Ctrl+wheel\tView mode\n"
+       L"Ctrl+Plus / Ctrl+Minus / Ctrl+0\tLarger / smaller / normal text\n"
        L"F1\t\t\tThis help",
        L"NAVIGATION\n"
        L"Alt+Gauche / Alt+Droite\tPrécédent / Suivant\n"
@@ -213,6 +214,7 @@ NE_STR(HelpShortcuts,
        L"Échap\t\t\tArrêter / effacer la recherche\n"
        L"Ctrl+H\t\t\tFichiers cachés\n"
        L"Ctrl+Maj+2 … 6, Ctrl+molette\tMode d'affichage\n"
+       L"Ctrl+Plus / Ctrl+Moins / Ctrl+0\tTexte plus grand / plus petit / normal\n"
        L"F1\t\t\tCette aide")
 NE_STR(HelpSearchTitle, L"Search syntax", L"Syntaxe de recherche")
 NE_STR(HelpSearch,

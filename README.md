@@ -71,6 +71,7 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
 | **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
 | **Themes** | System, light or dark, including a dark menu bar, dark scroll bars and dark list headers. |
+| **Text size** | 90 to 175% of the Windows text size, applied instantly (*View → Text size*, Ctrl+Plus, Ctrl+Minus, Ctrl+0). Menus and Windows dialogs keep the Windows size. |
 | **Language** | English (US) or French. Follows the Windows display language by default; *View → Language* switches it instantly, without a restart. |
 | **Help** | The **?** menu at the top right lists keyboard shortcuts, search syntax, an About box and the version number. F1 shows the shortcuts. |
 
@@ -268,6 +269,7 @@ Press **F1** in the app to see the same list.
 | Esc | Stop or clear the search |
 | Ctrl+H | Show hidden files |
 | Ctrl+Shift+2 … 6, Ctrl+wheel | View mode |
+| Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Larger / smaller / normal text (also on the numeric keypad) |
 
 ---
 
@@ -355,7 +357,7 @@ Background work never touches the UI from another thread. Directory listing, sea
 
 Settings are stored per user in `HKEY_CURRENT_USER\Software\NativeExplorer`:
 - theme, language, dual pane, tree, preview, hidden files, recursive search, regex mode
-- default view and splitter positions
+- default view, text size and splitter positions
 - open tabs and window placement
 
 Delete the key to reset everything.

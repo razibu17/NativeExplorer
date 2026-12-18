@@ -143,6 +143,10 @@ private:
     void CreatePane(int index);
     void Layout();
     void ApplyFonts();
+    void ReapplyFonts();              // fonts, views and layout (DPI or text size changed)
+    void SetTextSize(int percent);    // one of kTextSizes
+    int TextScale(int v) const { return MulDiv(Scale(v), textSize_, 100); }
+    int TextWidth(const wchar_t* text) const;
     void ApplyTheme();
     void UpdateMenuChecks();
     // GUI language: loads the matching menu and refreshes every visible text.
@@ -309,6 +313,8 @@ private:
     int activePane_ = 0;
 
     HFONT font_ = nullptr;
+    int textSize_ = 100;  // percentage of the Windows text size
+    int textH_ = 0;       // line height of font_
     HFONT iconFont_ = nullptr;
     bool iconFontOk_ = false;
     HIMAGELIST smallImages_ = nullptr;

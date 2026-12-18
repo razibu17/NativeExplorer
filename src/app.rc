@@ -94,6 +94,18 @@ BEGIN
             MENUITEM "Light", IDM_THEME_LIGHT
             MENUITEM "Dark", IDM_THEME_DARK
         END
+        POPUP "Text size"
+        BEGIN
+            MENUITEM "90%", IDM_TEXT_90
+            MENUITEM "100% (normal)\tCtrl+0", IDM_TEXT_100
+            MENUITEM "115%", IDM_TEXT_115
+            MENUITEM "130%", IDM_TEXT_130
+            MENUITEM "150%", IDM_TEXT_150
+            MENUITEM "175%", IDM_TEXT_175
+            MENUITEM SEPARATOR
+            MENUITEM "Larger\tCtrl+Plus", IDM_TEXT_LARGER
+            MENUITEM "Smaller\tCtrl+Minus", IDM_TEXT_SMALLER
+        END
         POPUP "Language"
         BEGIN
             MENUITEM "Automatic (Windows language)", IDM_LANG_AUTO
@@ -183,6 +195,18 @@ BEGIN
             MENUITEM "Clair", IDM_THEME_LIGHT
             MENUITEM "Sombre", IDM_THEME_DARK
         END
+        POPUP "Taille du texte"
+        BEGIN
+            MENUITEM "90 %", IDM_TEXT_90
+            MENUITEM "100 % (normale)\tCtrl+0", IDM_TEXT_100
+            MENUITEM "115 %", IDM_TEXT_115
+            MENUITEM "130 %", IDM_TEXT_130
+            MENUITEM "150 %", IDM_TEXT_150
+            MENUITEM "175 %", IDM_TEXT_175
+            MENUITEM SEPARATOR
+            MENUITEM "Agrandir\tCtrl+Plus", IDM_TEXT_LARGER
+            MENUITEM "Réduire\tCtrl+Moins", IDM_TEXT_SMALLER
+        END
         POPUP "Langue"
         BEGIN
             MENUITEM "Automatique (langue de Windows)", IDM_LANG_AUTO
@@ -263,4 +287,11 @@ BEGIN
     VK_F1,      IDM_DRIVE_LEFT,       VIRTKEY, ALT
     VK_F2,      IDM_DRIVE_RIGHT,      VIRTKEY, ALT
     VK_F1,      IDM_HELP_SHORTCUTS,   VIRTKEY
+    VK_OEM_PLUS, IDM_TEXT_LARGER,     VIRTKEY, CONTROL
+    VK_OEM_PLUS, IDM_TEXT_LARGER,     VIRTKEY, CONTROL, SHIFT
+    VK_ADD,     IDM_TEXT_LARGER,      VIRTKEY, CONTROL
+    VK_OEM_MINUS, IDM_TEXT_SMALLER,   VIRTKEY, CONTROL
+    VK_SUBTRACT, IDM_TEXT_SMALLER,    VIRTKEY, CONTROL
+    "0",        IDM_TEXT_100,         VIRTKEY, CONTROL
+    VK_NUMPAD0, IDM_TEXT_100,         VIRTKEY, CONTROL
 END

@@ -41,6 +41,19 @@ inline int DpiScale(HWND hwnd, int value) {
     return MulDiv(value, static_cast<int>(dpi), 96);
 }
 
+// Line height of a font, in pixels of the window's monitor.
+inline int FontLineHeight(HWND hwnd, HFONT font) {
+    HDC hdc = GetDC(hwnd);
+    HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
+    TEXTMETRICW tm{};
+    GetTextMetricsW(hdc, &tm);
+    if (old) {
+        SelectObject(hdc, old);
+    }
+    ReleaseDC(hwnd, hdc);
+    return tm.tmHeight;
+}
+
 // Small COM smart pointer (avoids leaks on error paths).
 template <typename T>
 class ComPtr {

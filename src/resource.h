@@ -86,6 +86,17 @@
 #define IDM_LANG_AUTO           2237
 #define IDM_LANG_FR             2238
 #define IDM_LANG_EN             2239
+// Text size entries: same order as kTextSizes in ExplorerWindow.cpp.
+#define IDM_TEXT_FIRST          2240
+#define IDM_TEXT_90             2240
+#define IDM_TEXT_100            2241
+#define IDM_TEXT_115            2242
+#define IDM_TEXT_130            2243
+#define IDM_TEXT_150            2244
+#define IDM_TEXT_175            2245
+#define IDM_TEXT_LAST           2245
+#define IDM_TEXT_LARGER         2246
+#define IDM_TEXT_SMALLER        2247
 #define IDR_MAINMENU_FR         4
 
 #define WM_ENUM_DONE            (WM_APP + 1)

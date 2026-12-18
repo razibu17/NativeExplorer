@@ -36,6 +36,7 @@ void TabStrip::SetPalette(const Palette* pal) {
 
 void TabStrip::SetFont(HFONT font) {
     font_ = font;
+    textH_ = FontLineHeight(hwnd_, font_);
     ComputeLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -48,7 +49,7 @@ void TabStrip::SetPaneActive(bool active) {
 }
 
 int TabStrip::PreferredHeight() const {
-    return DpiScale(hwnd_, 32);
+    return std::max(DpiScale(hwnd_, 32), textH_ + DpiScale(hwnd_, 14));
 }
 
 LRESULT CALLBACK TabStrip::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -75,7 +76,7 @@ void TabStrip::ComputeLayout() {
     const int newW = Scale(32);
     const int avail = std::max(0, static_cast<int>(rc.right) - newW - Scale(4));
     const int minW = Scale(90);
-    const int maxW = Scale(220);
+    const int maxW = std::max(Scale(220), textH_ * 13);
     const int closeW = Scale(28);
     const int padL = Scale(12);
 

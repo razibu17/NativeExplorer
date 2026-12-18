@@ -35,6 +35,7 @@ private:
 
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
+    int textH_ = 0;  // line height of font_ (the strip grows with the text size)
     const Palette* pal_ = nullptr;
     std::vector<std::wstring> titles_;
     std::vector<RECT> rects_;

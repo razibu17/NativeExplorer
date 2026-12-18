@@ -28,6 +28,7 @@ constexpr UINT_PTR kTimerDriveNav = 6;
 constexpr UINT_PTR kTimerFlash = 7;
 constexpr UINT_PTR kTimerDevice = 8;
 
+constexpr int kTextSizes[] = {90, 100, 115, 130, 150, 175};  // same order as IDM_TEXT_90…175
 constexpr int kThumbLarge = 96;   // "Large icons" (like Explorer)
 constexpr int kThumbMedium = 48;  // "Medium icons"
 constexpr int kMaxThumbImages = 3000;
@@ -685,21 +686,23 @@ void ExplorerWindow::ApplyFonts() {
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi)) {
+        ncm.lfMessageFont.lfHeight = MulDiv(ncm.lfMessageFont.lfHeight, textSize_, 100);
         font_ = CreateFontIndirectW(&ncm.lfMessageFont);
     } else {
         LOGFONTW lf{};
-        lf.lfHeight = -Scale(12);
+        lf.lfHeight = -TextScale(12);
         wcscpy_s(lf.lfFaceName, L"Segoe UI");
         font_ = CreateFontIndirectW(&lf);
     }
     LOGFONTW lf{};
-    lf.lfHeight = -Scale(iconFontOk_ ? 14 : 16);
+    lf.lfHeight = -std::max(Scale(iconFontOk_ ? 14 : 16), TextScale(iconFontOk_ ? 14 : 16));
     lf.lfCharSet = DEFAULT_CHARSET;
     lf.lfQuality = CLEARTYPE_QUALITY;
     wcscpy_s(lf.lfFaceName, !iconFontOk_                      ? L"Segoe UI Symbol"
                             : FontExists(L"Segoe Fluent Icons") ? L"Segoe Fluent Icons"
                                                                 : L"Segoe MDL2 Assets");
     iconFont_ = CreateFontIndirectW(&lf);
+    textH_ = FontLineHeight(hwnd_, font_);
 
     // Reapply the font to all children BEFORE deleting the old one
     // (previously, the old font was destroyed while the controls were still using it).
@@ -719,6 +722,43 @@ void ExplorerWindow::ApplyFonts() {
     if (oldIcon) {
         DeleteObject(oldIcon);
     }
+}
+
+void ExplorerWindow::ReapplyFonts() {
+    ApplyFonts();
+    for (int i = 0; i < 2; ++i) {
+        SendMessageW(panes_[i].drives, CB_SETITEMHEIGHT, 0, std::max(Scale(28), textH_ + Scale(12)));
+        SendMessageW(panes_[i].drives, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(std::max(Scale(340), TextScale(340))), 0);
+        panes_[i].appliedView = -1;  // recreates the thumbnail lists at the new size
+        ApplyView(i);
+    }
+    Layout();
+}
+
+void ExplorerWindow::SetTextSize(int percent) {
+    if (percent == textSize_) {
+        return;
+    }
+    const int old = textSize_;
+    textSize_ = percent;
+    for (auto& p : panes_) {  // the columns keep showing the same amount of text
+        const int count = Header_GetItemCount(ListView_GetHeader(p.list));
+        for (int c = 0; c < count; ++c) {
+            ListView_SetColumnWidth(p.list, c, MulDiv(ListView_GetColumnWidth(p.list, c), percent, old));
+        }
+    }
+    ReapplyFonts();
+    UpdateMenuChecks();
+}
+
+int ExplorerWindow::TextWidth(const wchar_t* text) const {
+    HDC hdc = GetDC(hwnd_);
+    HGDIOBJ old = SelectObject(hdc, font_);
+    SIZE size{};
+    GetTextExtentPoint32W(hdc, text, static_cast<int>(wcslen(text)), &size);
+    SelectObject(hdc, old);
+    ReleaseDC(hwnd_, hdc);
+    return size.cx;
 }
 
 // =================================================================================================
@@ -829,7 +869,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-        mmi->ptMinTrackSize.x = Scale(640);
+        mmi->ptMinTrackSize.x = Scale(640 + std::max(0, textSize_ - 100) * 3);
         mmi->ptMinTrackSize.y = Scale(400);
         return 0;
     }
@@ -837,12 +877,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         const RECT* r = reinterpret_cast<RECT*>(lParam);
         SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        ApplyFonts();
-        for (int i = 0; i < 2; ++i) {
-            panes_[i].appliedView = -1;  // recreates the thumbnail lists at the new size
-            ApplyView(i);
-        }
-        Layout();
+        ReapplyFonts();
         return 0;
     }
     case WM_SETTINGCHANGE:
@@ -1306,6 +1341,22 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
     case IDM_LANG_EN:
         langSetting_ = static_cast<LangSetting>(id - IDM_LANG_AUTO);
         ApplyLanguage();
+        break;
+    case IDM_TEXT_LARGER:
+    case IDM_TEXT_SMALLER: {
+        const int step = id == IDM_TEXT_LARGER ? 1 : -1;
+        const int last = static_cast<int>(std::size(kTextSizes)) - 1;
+        const auto* cur = std::find(std::begin(kTextSizes), std::end(kTextSizes), textSize_);
+        SetTextSize(kTextSizes[std::clamp(static_cast<int>(cur - kTextSizes) + step, 0, last)]);
+        break;
+    }
+    case IDM_TEXT_90:
+    case IDM_TEXT_100:
+    case IDM_TEXT_115:
+    case IDM_TEXT_130:
+    case IDM_TEXT_150:
+    case IDM_TEXT_175:
+        SetTextSize(kTextSizes[id - IDM_TEXT_FIRST]);
         break;
     case IDM_THEME_SYSTEM:
     case IDM_THEME_LIGHT:
@@ -2023,9 +2074,10 @@ void ExplorerWindow::Layout() {
         return;
     }
     const int pad = Scale(6);
-    const int btn = Scale(30);
+    // Heights follow the text size, but never go below the standard ones.
+    const int editH = std::max(Scale(28), textH_ + Scale(10));
+    const int btn = std::max(Scale(30), editH);
     const int gap = Scale(2);
-    const int editH = Scale(28);
     const int y = pad;
     const int editY = y + (btn - editH) / 2;
 
@@ -2043,11 +2095,11 @@ void ExplorerWindow::Layout() {
         rx -= gap;
     }
     rx -= pad;
-    const int regexW = Scale(34);
+    const int regexW = std::max(Scale(34), TextWidth(L".*") + Scale(16));
     rx -= regexW;
     MoveWindow(chkRegex_, rx, y, regexW, btn, TRUE);
     rx -= gap;
-    const int recW = Scale(110);
+    const int recW = std::max(Scale(110), TextWidth(T(S::BtnSubfolders)) + Scale(20));
     rx -= recW;
     MoveWindow(chkRecursive_, rx, y, recW, btn, TRUE);
     rx -= gap * 2;
@@ -2058,7 +2110,7 @@ void ExplorerWindow::Layout() {
     MoveWindow(address_, x, editY, std::max(Scale(100), rx - x), editH, TRUE);
 
     rcToolbar_ = RECT{0, 0, rc.right, btn + pad * 2};
-    const int statusH = Scale(26);
+    const int statusH = std::max(Scale(26), textH_ + Scale(8));
     rcStatus_ = RECT{0, rc.bottom - statusH, rc.right, rc.bottom};
     const int top = rcToolbar_.bottom;
     const int bottom = rcStatus_.top;
@@ -2111,7 +2163,7 @@ void ExplorerWindow::Layout() {
             const int w = r.right - r.left;
             const int tabsH = p.tabs.PreferredHeight();
             // Drive dropdown to the left of the tab strip (height aligned with it).
-            const int comboW = std::min(Scale(78), std::max(0, w / 3));
+            const int comboW = std::min(std::max(Scale(78), TextWidth(L"M:") + Scale(56)), std::max(0, w / 3));
             const int fieldH = std::max(Scale(16), tabsH - Scale(8));
             SendMessageW(p.drives, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), fieldH);
             RECT cr{};
@@ -2244,6 +2296,7 @@ void ExplorerWindow::ApplyLanguage() {
     }
     SetWindowTextW(chkRecursive_, T(S::BtnSubfolders));
     InvalidateRect(chkRecursive_, nullptr, FALSE);
+    Layout();  // the button follows the width of its text
     UpdateSearchCue();
 
     const std::pair<int, S> columns[] = {
@@ -2319,6 +2372,10 @@ void ExplorerWindow::UpdateMenuChecks() {
     ModifyMenuW(m, IDM_HELP_VERSION, MF_BYCOMMAND | MF_STRING | MF_GRAYED, IDM_HELP_VERSION,
                 L"Version " APP_VERSION_WSTR);
     CheckMenuRadioItem(m, IDM_LANG_AUTO, IDM_LANG_EN, IDM_LANG_AUTO + static_cast<UINT>(langSetting_), MF_BYCOMMAND);
+    for (int i = 0; i < static_cast<int>(std::size(kTextSizes)); ++i) {
+        CheckMenuItem(m, static_cast<UINT>(IDM_TEXT_FIRST + i),
+                      MF_BYCOMMAND | (kTextSizes[i] == textSize_ ? MF_CHECKED : MF_UNCHECKED));
+    }
     for (int i = 0; i < 3; ++i) {
         CheckMenuItem(m, static_cast<UINT>(IDM_THEME_SYSTEM + i),
                       MF_BYCOMMAND | (static_cast<int>(themeMode_) == i ? MF_CHECKED : MF_UNCHECKED));
@@ -2343,6 +2400,10 @@ void ExplorerWindow::LoadSettings() {
     regex_ = RegReadDword(key, L"Regex", 0) != 0;
     langSetting_ = static_cast<LangSetting>(std::min<DWORD>(RegReadDword(key, L"Language", 0), 2));
     defaultView_ = static_cast<ViewMode>(std::min<DWORD>(RegReadDword(key, L"View", 4), 4));
+    const int textSize = static_cast<int>(RegReadDword(key, L"TextSize", 100));
+    if (std::find(std::begin(kTextSizes), std::end(kTextSizes), textSize) != std::end(kTextSizes)) {
+        textSize_ = textSize;
+    }
     treeWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"TreeWidth", 240)), 120, 1200);
     previewWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"PreviewWidth", 320)), 160, 1600);
     paneRatio_ = std::clamp(static_cast<int>(RegReadDword(key, L"PaneRatio", 500)), 150, 850);
@@ -2368,6 +2429,7 @@ void ExplorerWindow::SaveSettings() {
     RegWriteDword(key, L"Regex", regex_ ? 1 : 0);
     RegWriteDword(key, L"Language", static_cast<DWORD>(langSetting_));
     RegWriteDword(key, L"View", static_cast<DWORD>(defaultView_));
+    RegWriteDword(key, L"TextSize", static_cast<DWORD>(textSize_));
     RegWriteDword(key, L"TreeWidth", static_cast<DWORD>(treeWidth_));
     RegWriteDword(key, L"PreviewWidth", static_cast<DWORD>(previewWidth_));
     RegWriteDword(key, L"PaneRatio", static_cast<DWORD>(paneRatio_));
@@ -2998,17 +3060,17 @@ void ExplorerWindow::InitList(HWND list) {
     col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
     col.fmt = LVCFMT_LEFT;
     col.pszText = const_cast<LPWSTR>(T(S::ColName));
-    col.cx = Scale(300);
+    col.cx = TextScale(300);
     ListView_InsertColumn(list, kColName, &col);
     col.pszText = const_cast<LPWSTR>(T(S::ColModified));
-    col.cx = Scale(150);
+    col.cx = TextScale(150);
     ListView_InsertColumn(list, kColDate, &col);
     col.pszText = const_cast<LPWSTR>(T(S::ColType));
-    col.cx = Scale(150);
+    col.cx = TextScale(150);
     ListView_InsertColumn(list, kColType, &col);
     col.fmt = LVCFMT_RIGHT;
     col.pszText = const_cast<LPWSTR>(T(S::ColSize));
-    col.cx = Scale(90);
+    col.cx = TextScale(90);
     ListView_InsertColumn(list, kColSize, &col);
 }
 
@@ -3022,12 +3084,12 @@ void ExplorerWindow::ApplyView(int paneIndex) {
     case ViewMode::Large:
         EnsureThumbList(paneIndex, Scale(kThumbLarge));
         ListView_SetView(p.list, LV_VIEW_ICON);
-        ListView_SetIconSpacing(p.list, Scale(kThumbLarge + 36), Scale(kThumbLarge + 48));
+        ListView_SetIconSpacing(p.list, Scale(kThumbLarge) + TextScale(36), Scale(kThumbLarge) + TextScale(48));
         break;
     case ViewMode::Medium:
         EnsureThumbList(paneIndex, Scale(kThumbMedium));
         ListView_SetView(p.list, LV_VIEW_ICON);
-        ListView_SetIconSpacing(p.list, Scale(kThumbMedium + 40), Scale(kThumbMedium + 44));
+        ListView_SetIconSpacing(p.list, Scale(kThumbMedium) + TextScale(40), Scale(kThumbMedium) + TextScale(44));
         break;
     case ViewMode::Small:
         ListView_SetView(p.list, LV_VIEW_SMALLICON);
@@ -3055,7 +3117,7 @@ void ExplorerWindow::EnsureColumns(int paneIndex) {
         col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
         col.fmt = LVCFMT_LEFT;
         col.pszText = const_cast<LPWSTR>(T(S::ColFolder));
-        col.cx = Scale(320);
+        col.cx = TextScale(320);
         ListView_InsertColumn(p.list, kColLocation, &col);
     } else {
         ListView_DeleteColumn(p.list, kColLocation);
@@ -4513,7 +4575,7 @@ void ExplorerWindow::RebuildDriveCombos() {
         for (const auto& d : drives_) {
             SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.root.c_str()));
         }
-        SendMessageW(c, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(Scale(340)), 0);
+        SendMessageW(c, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(std::max(Scale(340), TextScale(340))), 0);
         UpdateDriveCombo(i);
         SendMessageW(c, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(c, nullptr, TRUE);
@@ -4611,7 +4673,7 @@ bool ExplorerWindow::OnDriveMeasureItem(MEASUREITEMSTRUCT* mis) {
     if (!mis || mis->CtlType != ODT_COMBOBOX || (mis->CtlID != IDC_DRIVES && mis->CtlID != IDC_DRIVES_RIGHT)) {
         return false;
     }
-    mis->itemHeight = static_cast<UINT>(mis->itemID == static_cast<UINT>(-1) ? Scale(20) : Scale(28));
+    mis->itemHeight = static_cast<UINT>(mis->itemID == static_cast<UINT>(-1) ? Scale(20) : std::max(Scale(28), textH_ + Scale(12)));
     return true;
 }
 
