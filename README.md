@@ -343,7 +343,13 @@ Delete the key to reset everything.
 
 ## Security notes
 
-- **DLL loading:** DLLs are loaded from System32 only (`SetDefaultDllDirectories`).
+- **Binary mitigations:** DEP (NX), ASLR with high-entropy addresses, Control Flow Guard (`/guard:cf`), CET shadow-stack compatibility (`/CETCOMPAT`), `/GS` and `/sdl`. Check them with `dumpbin /headers /loadconfig NativeExplorer.exe`.
+- **DLL loading (no DLL planting):** DLLs are searched in System32 only, never in the executable's folder (for example `Downloads`) or the current directory.
+  - The first thing the process does is call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, `SetDllDirectory("")` and safe `SearchPath` mode.
+  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
+  - The image is linked with `/DEPENDENTLOADFLAG:0x800`, so the loader resolves its remaining static imports from System32.
+- **Image-load policy:** the process refuses DLLs from network shares and DLLs written by low-integrity processes, and prefers System32 images (`ProcessImageLoadPolicy`). It also terminates on heap corruption.
+- **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the process (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
 - **Mark-of-the-Web:** files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
 - **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.

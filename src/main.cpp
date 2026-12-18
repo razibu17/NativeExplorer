@@ -13,6 +13,29 @@
 
 namespace {
 
+// Process-wide hardening, done before anything else can load a DLL. Every call is best effort:
+// a failure (older Windows build) never prevents the application from starting.
+void HardenProcess() {
+    // DLLs are searched in System32 only: never in the executable's folder (Downloads…) nor in
+    // the current directory. The non-KnownDLL imports are delay-loaded (see the vcxproj), so
+    // they too are loaded after this call.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    SetDllDirectoryW(L"");  // removes the current directory from the legacy LoadLibrary search
+    // SearchPath: the current directory is searched last, never first.
+    SetSearchPathMode(BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE | BASE_SEARCH_PATH_PERMANENT);
+    // Terminate on heap corruption instead of continuing with a corrupted heap.
+    HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
+    // Image loads: no DLL from a network share or written by a low-integrity process (sandboxed
+    // browser download), and System32 wins over any DLL of the same name elsewhere.
+    // Stricter policies (dynamic code, extension points, signed images only) are deliberately not
+    // used: they break legitimate third-party shell extensions loaded in process.
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY image{};
+    image.NoRemoteImages = 1;
+    image.NoLowMandatoryLabelImages = 1;
+    image.PreferSystem32Images = 1;
+    SetProcessMitigationPolicy(ProcessImageLoadPolicy, &image, sizeof(image));
+}
+
 // Start path: first argument. Also accepts Explorer's syntax
 // ("/select,path", "/e,path", "/root,path") so it can replace it.
 std::wstring StartPathFromCommandLine() {
@@ -67,13 +90,12 @@ bool AllowAcceleratorInEdit(const MSG& msg) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    HardenProcess();
     HRESULT hr = OleInitialize(nullptr);
     if (FAILED(hr)) {
         return 1;
     }
 
-    // DLLs are loaded only from System32 (never from the current folder).
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     // No system "There is no disk in the drive" box when touching an empty card
     // reader or DVD drive: the call simply fails (handled by the application).
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
