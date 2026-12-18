@@ -449,17 +449,17 @@ void ExplorerWindow::OnArchiveDone(LPARAM lParam) {
     if (!r->message.empty()) {
         MessageBoxW(hwnd_, r->message.c_str(), L"Native Explorer", MB_ICONWARNING | MB_OK);
     }
-    if (r->request.tool == ArcTool::BuiltIn && !r->cancelled && r->message.empty()) {
-        PostMessageW(hwnd_, WM_7ZIP_CHECK, kArchiveUsed, 0);
+    if (!r->cancelled && r->message.empty()) {
+        PostMessageW(hwnd_, WM_ARCHIVER_CHECK, kArchiveUsed, 0);
     }
     if (closeWhenIdle_ && RunningOps() == 0) {
         DestroyWindow(hwnd_);
     }
 }
 
-// --- Weekly check of the 7-Zip version ---------------------------------------------------------
+// --- Weekly check of the 7-Zip and WinRAR versions ----------------------------------------------
 
-DWORD ReadSetting(const wchar_t* name) {
+static DWORD ReadSetting(const wchar_t* name) {
     DWORD v = 0;
     DWORD size = sizeof(v);
     RegGetValueW(HKEY_CURRENT_USER, kRegKey, name, RRF_RT_REG_DWORD, nullptr, &v, &size);
@@ -475,107 +475,171 @@ static DWORD Now() {
     return static_cast<DWORD>(_time64(nullptr));
 }
 
+// Version 0.4 only asked about 7-Zip (SevenZipCheck): a refusal still counts, an agreement does not cover WinRAR.
+DWORD ArchiverCheckChoice() {
+    const DWORD choice = ReadSetting(L"ArchiverCheck");
+    return choice == 0 && ReadSetting(L"SevenZipCheck") == kCheckOff ? kCheckOff : choice;
+}
+
+static bool HasArchiver(const ExternalTools& tools) {
+    return !tools.sevenZipDll.empty() || !tools.winRar.empty();
+}
+
 void ExplorerWindow::OnArchiveUsed() {
     // Not over another dialog, nor while the window is closing: the next archive will do.
-    if (sevenZipChecked_ || closeWhenIdle_ || !IsWindowEnabled(hwnd_) || DetectTools().sevenZipDll.empty()) {
+    if (archiversChecked_ || closeWhenIdle_ || !IsWindowEnabled(hwnd_) || !HasArchiver(DetectTools())) {
         return;
     }
-    sevenZipChecked_ = true;
-    const DWORD choice = ReadSetting(L"SevenZipCheck");
+    archiversChecked_ = true;
+    const DWORD choice = ArchiverCheckChoice();
     if (choice == kCheckOn) {
-        if (IsCheckDue(Now(), ReadSetting(L"SevenZipLastCheck"), ReadSetting(L"SevenZipLastAttempt"))) {
-            StartSevenZipCheck(false);
+        if (IsCheckDue(Now(), ReadSetting(L"ArchiverLastCheck"), ReadSetting(L"ArchiverLastAttempt"))) {
+            StartArchiverCheck(false);
         }
     } else if (choice != kCheckOff) {
-        const bool yes = MessageBoxW(hwnd_, T(S::ZipCheckAsk), L"Native Explorer", MB_ICONQUESTION | MB_YESNO) == IDYES;
-        WriteSetting(L"SevenZipCheck", yes ? kCheckOn : kCheckOff);
+        const bool yes = MessageBoxW(hwnd_, T(S::VerCheckAsk), L"Native Explorer", MB_ICONQUESTION | MB_YESNO) == IDYES;
+        WriteSetting(L"ArchiverCheck", yes ? kCheckOn : kCheckOff);
         UpdateMenuChecks();
         if (yes) {
-            StartSevenZipCheck(true);
+            StartArchiverCheck(true);
         }
     }
 }
 
-void ExplorerWindow::ToggleSevenZipCheck() {
-    const bool on = ReadSetting(L"SevenZipCheck") != kCheckOn;
-    WriteSetting(L"SevenZipCheck", on ? kCheckOn : kCheckOff);
-    sevenZipChecked_ = true;
+void ExplorerWindow::ToggleArchiverCheck() {
+    const bool on = ArchiverCheckChoice() != kCheckOn;
+    WriteSetting(L"ArchiverCheck", on ? kCheckOn : kCheckOff);
+    archiversChecked_ = true;
     UpdateMenuChecks();
     if (on) {
-        StartSevenZipCheck(true);
+        StartArchiverCheck(true);
     }
 }
 
 namespace {
 
-struct SevenZipCheckJob {
+struct ArchiverCheckJob {
     HWND hwnd;
     bool manual;
+    bool sevenZip;
+    bool winRar;
 };
 
-unsigned __stdcall SevenZipCheckThread(void* arg) {
-    const std::unique_ptr<SevenZipCheckJob> job(static_cast<SevenZipCheckJob*>(arg));
-    const DWORD latest = LatestSevenZip();
-    PostMessageW(job->hwnd, WM_7ZIP_CHECK, job->manual ? kCheckManual : kCheckAutomatic, static_cast<LPARAM>(latest));
+// Latest versions (0 = unknown) in one message parameter: nothing to free if the window is gone.
+static_assert(sizeof(LPARAM) == 8);
+LPARAM PackResult(DWORD sevenZip, DWORD winRar) {
+    return static_cast<LPARAM>(static_cast<std::uint64_t>(winRar) << 32 | sevenZip);
+}
+
+unsigned __stdcall ArchiverCheckThread(void* arg) {
+    const std::unique_ptr<ArchiverCheckJob> job(static_cast<ArchiverCheckJob*>(arg));
+    const DWORD sevenZip = job->sevenZip ? LatestSevenZip() : 0;
+    const DWORD winRar = job->winRar ? LatestWinRar() : 0;
+    PostMessageW(job->hwnd, WM_ARCHIVER_CHECK, job->manual ? kCheckManual : kCheckAutomatic, PackResult(sevenZip, winRar));
     return 0;
 }
 
 }  // namespace
 
-void ExplorerWindow::StartSevenZipCheck(bool manual) {
-    if (DetectTools().sevenZipDll.empty()) {
-        FlashStatus(T(S::ArcNeeds7Zip));
+void ExplorerWindow::StartArchiverCheck(bool manual) {
+    const ExternalTools tools = DetectTools();
+    if (!HasArchiver(tools)) {
+        FlashStatus(T(S::VerCheckNone));
         return;
     }
-    WriteSetting(L"SevenZipLastAttempt", Now());
-    auto job = std::make_unique<SevenZipCheckJob>(hwnd_, manual);
-    const uintptr_t th = _beginthreadex(nullptr, 0, SevenZipCheckThread, job.get(), 0, nullptr);
+    WriteSetting(L"ArchiverLastAttempt", Now());
+    auto job = std::make_unique<ArchiverCheckJob>(hwnd_, manual, !tools.sevenZipDll.empty(), !tools.winRar.empty());
+    const uintptr_t th = _beginthreadex(nullptr, 0, ArchiverCheckThread, job.get(), 0, nullptr);
     if (!th) {
         return;
     }
     job.release();
     CloseHandle(reinterpret_cast<HANDLE>(th));  // never waited for: closing the application is not delayed
     if (manual) {
-        FlashStatus(T(S::ZipCheckRunning));
+        FlashStatus(T(S::VerCheckRunning));
     }
 }
 
-void ExplorerWindow::OnSevenZipCheck(bool manual, DWORD latest) {
-    const DWORD installed = InstalledVersion(DetectTools().sevenZipDll);
-    if (!latest || !installed) {
+void ExplorerWindow::OnArchiverCheck(bool manual, LPARAM result) {
+    const ExternalTools tools = DetectTools();
+    const struct {
+        const wchar_t* name;
+        const std::wstring& file;
+        const wchar_t* testName;
+        DWORD latest;
+        const wchar_t* announced;  // setting: last version shown in a message
+        int button;
+        S openText;
+    } programs[] = {
+        {L"7-Zip", tools.sevenZipDll, L"NE_TEST_7ZIP_VERSION", static_cast<DWORD>(result), L"SevenZipAnnounced", 100, S::VerCheckOpen7Zip},
+        {L"WinRAR", tools.winRar, L"NE_TEST_WINRAR_VERSION", static_cast<DWORD>(static_cast<std::uint64_t>(result) >> 32),
+         L"WinRarAnnounced", 101, S::VerCheckOpenWinRar},
+    };
+    bool failed = false;
+    bool show = false;
+    std::wstring current;
+    std::wstring outdated;
+    std::vector<TASKDIALOG_BUTTON> buttons;
+    for (const auto& p : programs) {
+        if (p.file.empty()) {
+            continue;
+        }
+        const DWORD installed = InstalledVersion(p.file, p.testName);
+        if (!installed || !p.latest) {
+            failed = true;
+        } else if (installed >= p.latest) {
+            current += (current.empty() ? L"" : L", ") + std::wstring(p.name) + L" " + VersionText(installed);
+        } else {
+            outdated += (outdated.empty() ? L"" : L"\n") +
+                        Fmt(S::VerCheckOldFmt, p.name, VersionText(p.latest).c_str(), VersionText(installed).c_str());
+            buttons.push_back({p.button, T(p.openText)});
+            show = show || ReadSetting(p.announced) != p.latest;
+        }
+    }
+    if (!failed) {
+        WriteSetting(L"ArchiverLastCheck", Now());
+    }
+    if (outdated.empty()) {
         if (manual) {
-            FlashStatus(T(S::ZipCheckFailed));
+            FlashStatus(failed ? std::wstring(T(S::VerCheckFailed)) : Fmt(S::VerCheckOkFmt, current.c_str()));
         }
         return;
     }
-    WriteSetting(L"SevenZipLastCheck", Now());
-    if (installed >= latest) {
-        if (manual) {
-            FlashStatus(Fmt(S::ZipCheckOkFmt, VersionText(installed).c_str()));
-        }
-        return;
-    }
-    const std::wstring text = Fmt(S::ZipCheckOldFmt, VersionText(latest).c_str(), VersionText(installed).c_str());
-    FlashStatus(text);
+    std::wstring line = outdated;
+    std::replace(line.begin(), line.end(), L'\n', L' ');
+    FlashStatus(line);
     // One message per version, unless the user has just asked. Never over another dialog.
-    if (closeWhenIdle_ || !IsWindowEnabled(hwnd_) || (!manual && ReadSetting(L"SevenZipAnnounced") == latest)) {
+    if (closeWhenIdle_ || !IsWindowEnabled(hwnd_) || (!manual && !show)) {
         return;
     }
-    WriteSetting(L"SevenZipAnnounced", latest);
-    const TASKDIALOG_BUTTON buttons[] = {{IDYES, T(S::ZipCheckOpen)}, {IDCANCEL, T(S::ZipCheckLater)}};
+    for (const auto& p : programs) {
+        if (std::any_of(buttons.begin(), buttons.end(), [&](const auto& b) { return b.nButtonID == p.button; })) {
+            WriteSetting(p.announced, p.latest);
+        }
+    }
+    std::wstring detail = T(S::VerCheckOldDetail);
+    if (buttons.back().nButtonID == programs[1].button) {
+        detail += std::wstring(L"\n\n") + T(S::VerCheckWinRarNote);
+    }
+    buttons.push_back({IDCANCEL, T(S::VerCheckLater)});
     TASKDIALOGCONFIG dialog{};
     dialog.cbSize = sizeof(dialog);
     dialog.hwndParent = hwnd_;
     dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     dialog.pszWindowTitle = L"Native Explorer";
     dialog.pszMainIcon = TD_INFORMATION_ICON;
-    dialog.pszMainInstruction = text.c_str();
-    dialog.pszContent = T(S::ZipCheckOldDetail);
-    dialog.cButtons = static_cast<UINT>(std::size(buttons));
-    dialog.pButtons = buttons;
-    dialog.nDefaultButton = IDYES;
+    dialog.pszMainInstruction = outdated.c_str();
+    dialog.pszContent = detail.c_str();
+    dialog.cButtons = static_cast<UINT>(buttons.size());
+    dialog.pButtons = buttons.data();
+    dialog.nDefaultButton = buttons.front().nButtonID;
     int pressed = 0;
-    if (SUCCEEDED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr)) && pressed == IDYES) {
+    if (FAILED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr))) {
+        return;
+    }
+    if (pressed == programs[0].button) {
         ShellExecuteW(hwnd_, L"open", L"https://www.7-zip.org/download.html", nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (pressed == programs[1].button) {
+        ShellExecuteW(hwnd_, L"open", L"https://www.rarlab.com/download.htm", nullptr, nullptr, SW_SHOWNORMAL);
     }
 }

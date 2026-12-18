@@ -118,28 +118,34 @@ NE_STR(ArcCompressFmt, L"Compress to “%s”", L"Compresser vers « %s »")
 NE_STR(ArcDialog7Zip, L"Compress with 7-Zip…", L"Compresser avec 7-Zip…")
 NE_STR(ArcDialogWinRar, L"Compress with WinRAR…", L"Compresser avec WinRAR…")
 NE_STR(ArcDefaultName, L"Archive", L"Archive")
-NE_STR(ZipCheckAsk,
-       L"Check once a week whether your 7-Zip is up to date?\n\n"
-       L"7-Zip reads the archives inside Native Explorer, so an outdated version can be a security risk.\n\n"
-       L"The check contacts github.com, at most once a week, when you use an archive. No file name or "
+NE_STR(VerCheckAsk,
+       L"Check once a week whether your 7-Zip and WinRAR are up to date?\n\n"
+       L"They open files that can come from anywhere, and 7-Zip does it inside Native Explorer: an outdated "
+       L"version can be a security risk.\n\n"
+       L"The check contacts GitHub, at most once a week, when you use an archive. No file name or "
        L"personal information is sent; GitHub sees your IP address, like any website.\n\n"
        L"You can change this in the \"?\" menu.",
-       L"Vérifier une fois par semaine si votre 7-Zip est à jour ?\n\n"
-       L"7-Zip lit les archives à l'intérieur de Native Explorer : une version ancienne peut donc être un "
-       L"risque de sécurité.\n\n"
-       L"La vérification contacte github.com, au plus une fois par semaine, quand vous utilisez une archive. "
+       L"Vérifier une fois par semaine si vos programmes 7-Zip et WinRAR sont à jour ?\n\n"
+       L"Ils ouvrent des fichiers de toutes provenances, et 7-Zip le fait à l'intérieur de Native Explorer : une "
+       L"version ancienne peut être un risque de sécurité.\n\n"
+       L"La vérification contacte GitHub, au plus une fois par semaine, quand vous utilisez une archive. "
        L"Aucun nom de fichier ni aucune information personnelle n'est envoyé ; GitHub voit votre adresse IP, "
        L"comme tout site web.\n\n"
        L"Ce choix se change dans le menu « ? ».")
-NE_STR(ZipCheckRunning, L"Checking the 7-Zip version…", L"Vérification de la version de 7-Zip…")
-NE_STR(ZipCheckOkFmt, L"7-Zip %s is up to date", L"7-Zip %s est à jour")
-NE_STR(ZipCheckFailed, L"Could not check the latest version of 7-Zip", L"Impossible de vérifier la dernière version de 7-Zip")
-NE_STR(ZipCheckOldFmt, L"7-Zip %s is available (installed: %s)", L"7-Zip %s est disponible (version installée : %s)")
-NE_STR(ZipCheckOldDetail,
-       L"Updating is recommended: Native Explorer uses the installed 7-Zip to read archives.",
-       L"La mise à jour est recommandée : Native Explorer utilise le 7-Zip installé pour lire les archives.")
-NE_STR(ZipCheckOpen, L"Open 7-zip.org", L"Ouvrir 7-zip.org")
-NE_STR(ZipCheckLater, L"Later", L"Plus tard")
+NE_STR(VerCheckRunning, L"Checking versions…", L"Vérification des versions…")
+NE_STR(VerCheckNone, L"Neither 7-Zip nor WinRAR is installed", L"Ni 7-Zip ni WinRAR n'est installé")
+NE_STR(VerCheckOkFmt, L"Up to date: %s", L"À jour : %s")
+NE_STR(VerCheckFailed, L"Could not check the latest versions", L"Impossible de vérifier les dernières versions")
+NE_STR(VerCheckOldFmt, L"%s %s is available (installed: %s)", L"%s %s est disponible (version installée : %s)")
+NE_STR(VerCheckOldDetail,
+       L"Updating is recommended: archives can come from anywhere.",
+       L"La mise à jour est recommandée : les archives peuvent venir de n'importe où.")
+NE_STR(VerCheckWinRarNote,
+       L"Translated versions of WinRAR can come out later than the English one.",
+       L"Les versions traduites de WinRAR peuvent sortir après la version anglaise.")
+NE_STR(VerCheckOpen7Zip, L"Open 7-zip.org", L"Ouvrir 7-zip.org")
+NE_STR(VerCheckOpenWinRar, L"Open rarlab.com", L"Ouvrir rarlab.com")
+NE_STR(VerCheckLater, L"Later", L"Plus tard")
 NE_STR(ArcJobExtractFmt, L"Extracting %s", L"Extraction de %s")
 NE_STR(ArcJobCreateFmt, L"Creating %s", L"Création de %s")
 NE_STR(ArcJobCancelling, L"Cancelling…", L"Annulation…")

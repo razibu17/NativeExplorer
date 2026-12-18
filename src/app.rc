@@ -139,7 +139,7 @@ BEGIN
         MENUITEM "Keyboard shortcuts\tF1", IDM_HELP_SHORTCUTS
         MENUITEM "Search syntax", IDM_HELP_SEARCH
         MENUITEM SEPARATOR
-        MENUITEM "Check for 7-Zip updates weekly", IDM_CHECK_7ZIP
+        MENUITEM "Check for 7-Zip and WinRAR updates weekly", IDM_CHECK_ARCHIVERS
         MENUITEM SEPARATOR
         MENUITEM "About Native Explorer", IDM_HELP_ABOUT
         MENUITEM "Version", IDM_HELP_VERSION, GRAYED
@@ -245,7 +245,7 @@ BEGIN
         MENUITEM "Raccourcis clavier\tF1", IDM_HELP_SHORTCUTS
         MENUITEM "Syntaxe de recherche", IDM_HELP_SEARCH
         MENUITEM SEPARATOR
-        MENUITEM "Vérifier chaque semaine les mises à jour de 7-Zip", IDM_CHECK_7ZIP
+        MENUITEM "Vérifier chaque semaine les mises à jour de 7-Zip et WinRAR", IDM_CHECK_ARCHIVERS
         MENUITEM SEPARATOR
         MENUITEM "À propos de Native Explorer", IDM_HELP_ABOUT
         MENUITEM "Version", IDM_HELP_VERSION, GRAYED

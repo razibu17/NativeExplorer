@@ -7,10 +7,9 @@
 
 namespace {
 
-constexpr wchar_t kHost[] = L"github.com";
-constexpr wchar_t kLatest[] = L"/ip7z/7zip/releases/latest";  // redirects to the page of the latest release
 constexpr wchar_t kReleasePrefix[] = L"https://github.com/ip7z/7zip/releases/tag/";
 constexpr int kTimeoutMs = 5000;
+constexpr size_t kMaxAnswer = 1024 * 1024;
 constexpr DWORD kDay = 24 * 60 * 60;
 
 struct InternetHandle {
@@ -36,6 +35,36 @@ bool TestValue([[maybe_unused]] const wchar_t* name, [[maybe_unused]] std::wstri
 #endif
     return false;
 }
+
+bool Offline() {
+    std::wstring ignored;
+    return TestValue(L"NE_TEST_OFFLINE", &ignored);
+}
+
+// One HTTPS request, sent by the constructor. ok: an answer arrived, whatever its status.
+struct HttpsRequest {
+    InternetHandle session;
+    InternetHandle connection;
+    InternetHandle handle;
+    bool ok = false;
+
+    HttpsRequest(const wchar_t* verb, const wchar_t* host, const wchar_t* path)
+        // Generic client name: the server learns nothing about this application or its user.
+        : session(Offline() ? nullptr
+                            : WinHttpOpen(L"WinHTTP", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                          WINHTTP_NO_PROXY_BYPASS, 0)),
+          connection(session.h && WinHttpSetTimeouts(session.h, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs)
+                         ? WinHttpConnect(session.h, host, INTERNET_DEFAULT_HTTPS_PORT, 0)
+                         : nullptr),
+          handle(connection.h ? WinHttpOpenRequest(connection.h, verb, path, nullptr, WINHTTP_NO_REFERER,
+                                                   WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                              : nullptr) {
+        DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        ok = handle.h && WinHttpSetOption(handle.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) &&
+             WinHttpSendRequest(handle.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+             WinHttpReceiveResponse(handle.h, nullptr);
+    }
+};
 
 // Digits only, at most 4 of them. Moves *pos after the number.
 bool ReadNumber(const std::wstring& s, size_t* pos, DWORD* value) {
@@ -70,9 +99,9 @@ std::wstring VersionText(DWORD version) {
     return buf;
 }
 
-DWORD InstalledVersion(const std::wstring& file) {
+DWORD InstalledVersion(const std::wstring& file, const wchar_t* testName) {
     std::wstring test;
-    if (TestValue(L"NE_TEST_7ZIP_VERSION", &test)) {
+    if (testName && TestValue(testName, &test)) {
         return ParseVersion(test);
     }
     DWORD ignored = 0;
@@ -91,39 +120,59 @@ DWORD InstalledVersion(const std::wstring& file) {
 }
 
 DWORD LatestSevenZip() {
-    std::wstring test;
-    if (TestValue(L"NE_TEST_OFFLINE", &test)) {
-        return 0;
-    }
-    // Generic client name: the server learns nothing about this application or its user.
-    const InternetHandle session(WinHttpOpen(L"WinHTTP", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                             WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session.h || !WinHttpSetTimeouts(session.h, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs)) {
-        return 0;
-    }
-    const InternetHandle connection(WinHttpConnect(session.h, kHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
-    if (!connection.h) {
-        return 0;
-    }
-    const InternetHandle request(WinHttpOpenRequest(connection.h, L"HEAD", kLatest, nullptr, WINHTTP_NO_REFERER,
-                                                    WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-    if (!request.h) {
-        return 0;
-    }
     // The redirect is the answer: it is read, never followed.
-    DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
-        !WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(request.h, nullptr)) {
-        return 0;
-    }
+    const HttpsRequest request(L"HEAD", L"github.com", L"/ip7z/7zip/releases/latest");
     wchar_t location[512]{};
     DWORD size = sizeof(location) - sizeof(wchar_t);
-    if (!WinHttpQueryHeaders(request.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, location, &size,
-                             WINHTTP_NO_HEADER_INDEX)) {
+    if (!request.ok || !WinHttpQueryHeaders(request.handle.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                            location, &size, WINHTTP_NO_HEADER_INDEX)) {
         return 0;
     }
     return ParseReleaseTag(location);
+}
+
+DWORD LatestWinRar() {
+    const HttpsRequest request(L"GET", L"api.github.com", L"/repos/microsoft/winget-pkgs/contents/manifests/r/RARLab/WinRAR");
+    DWORD status = 0;
+    DWORD size = sizeof(status);
+    if (!request.ok || !WinHttpQueryHeaders(request.handle.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) ||
+        status != HTTP_STATUS_OK) {
+        return 0;
+    }
+    std::string json;
+    char buf[8192];
+    DWORD got = 0;
+    do {
+        if (!WinHttpReadData(request.handle.h, buf, sizeof(buf), &got) || json.size() + got > kMaxAnswer) {
+            return 0;  // a cut list could miss the latest version
+        }
+        json.append(buf, got);
+    } while (got);
+    return ParseCatalog(json);
+}
+
+DWORD ParseCatalog(const std::string& json) {
+    static constexpr char kName[] = "\"name\":";
+    DWORD latest = 0;
+    for (size_t pos = 0; (pos = json.find(kName, pos)) != std::string::npos;) {
+        pos = json.find_first_not_of(' ', pos + std::size(kName) - 1);
+        if (pos == std::string::npos || json[pos] != '"') {
+            continue;
+        }
+        const size_t end = json.find('"', ++pos);
+        if (end == std::string::npos) {
+            break;
+        }
+        // "7.30.0": the third number is always 0 and WinRAR does not display it.
+        std::wstring name(json.begin() + static_cast<ptrdiff_t>(pos), json.begin() + static_cast<ptrdiff_t>(end));
+        if (name.size() > 2 && name.ends_with(L".0") && std::count(name.begin(), name.end(), L'.') == 2) {
+            name.resize(name.size() - 2);
+        }
+        latest = std::max(latest, ParseVersion(name));
+        pos = end;
+    }
+    return latest;
 }
 
 DWORD ParseReleaseTag(const std::wstring& location) {

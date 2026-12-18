@@ -124,15 +124,15 @@ struct Pane {
 
 inline constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
 
-// Weekly check of the 7-Zip version: value of the SevenZipCheck setting (0 = the user was not asked yet)...
+// Weekly check of the 7-Zip and WinRAR versions: user's choice (0 = not asked yet)...
 inline constexpr DWORD kCheckOn = 1;
 inline constexpr DWORD kCheckOff = 2;
-// ...and wParam of WM_7ZIP_CHECK.
+// ...and wParam of WM_ARCHIVER_CHECK.
 inline constexpr WPARAM kArchiveUsed = 0;
-inline constexpr WPARAM kCheckAutomatic = 1;  // result, lParam: latest version or 0
+inline constexpr WPARAM kCheckAutomatic = 1;  // result, lParam: PackResult
 inline constexpr WPARAM kCheckManual = 2;     // same, the user asked for it
 
-DWORD ReadSetting(const wchar_t* name);  // 0 if missing
+DWORD ArchiverCheckChoice();
 
 class ExplorerWindow : public IFileDropHost {
 public:
@@ -311,9 +311,9 @@ private:
     bool StartArchive(ArcJobRequest request);
     void OnArchiveDone(LPARAM lParam);
     void OnArchiveUsed();                          // asks for permission, or starts the weekly check if it is due
-    void ToggleSevenZipCheck();
-    void StartSevenZipCheck(bool manual);
-    void OnSevenZipCheck(bool manual, DWORD latest);  // latest = 0: the check failed
+    void ToggleArchiverCheck();
+    void StartArchiverCheck(bool manual);
+    void OnArchiverCheck(bool manual, LPARAM result);
     std::wstring PickFolder(const std::wstring& start);
     int RunningOps() const { return fileOps_.Running() + archiveJobs_; }
 
@@ -419,7 +419,7 @@ private:
     // Background file operations
     FileOpManager fileOps_;
     int archiveJobs_ = 0;
-    bool sevenZipChecked_ = false;  // question asked or check considered in this session
+    bool archiversChecked_ = false;  // question asked or check considered in this session
     bool passwordPrompt_ = false;  // a password prompt for a list is open
     bool closeWhenIdle_ = false;
     std::deque<UndoRecord> undo_;

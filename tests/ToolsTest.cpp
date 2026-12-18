@@ -134,7 +134,7 @@ static int EchoArguments(const wchar_t* file, int argc, wchar_t** argv) {
 }
 
 static void TestUpdateCheck() {  // no network access here
-    wprintf(L"[7-Zip version check]\n");
+    wprintf(L"[7-Zip and WinRAR version check]\n");
     const std::wstring base = L"https://github.com/ip7z/7zip/releases/tag/";
     CHECK(ParseReleaseTag(base + L"26.06") == PackVersion(26, 6), L"release address read");
     bool refused = true;
@@ -151,6 +151,12 @@ static void TestUpdateCheck() {  // no network access here
               PackVersion(26, 10) > PackVersion(26, 6),
           L"versions compared as numbers");
     CHECK(VersionText(PackVersion(26, 6)) == L"26.06" && VersionText(PackVersion(9, 20)) == L"9.20", L"version text");
+    // Shape of the answer of api.github.com: other fields, other names, any order.
+    CHECK(ParseCatalog(R"([{"name":"7.9.0","path":"a/7.99.0"},{"name":"7.30.0","size":0},{"name": "7.23.0"},{"name":"Beta"},)"
+                       R"({"name":"7.40.0.1"},{"name":"v8.0.0"},{"name":null}])") == PackVersion(7, 30),
+          L"catalog: highest version");
+    CHECK(ParseCatalog("") == 0 && ParseCatalog(R"({"message":"rate limit"})") == 0 && ParseCatalog(R"([{"name":"7.3)") == 0,
+          L"catalog: no version in any other answer");
     constexpr DWORD day = 24 * 60 * 60;
     constexpr DWORD now = 1'800'000'000;
     CHECK(IsCheckDue(now, 0, 0), L"due when never done");
@@ -161,6 +167,8 @@ static void TestUpdateCheck() {  // no network access here
     CHECK(IsCheckDue(now, now + day, now + day), L"clock set back: due");
     const std::wstring dll = DetectTools().sevenZipDll;
     CHECK(dll.empty() || InstalledVersion(dll) >= PackVersion(9, 0), L"version of the installed 7-Zip");
+    const std::wstring rar = DetectTools().winRar;
+    CHECK(rar.empty() || InstalledVersion(rar) >= PackVersion(5, 0), L"version of the installed WinRAR");
     CHECK(InstalledVersion(L"C:\\missing.dll") == 0, L"missing file: no version");
 }
 
