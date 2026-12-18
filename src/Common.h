@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cwctype>
 #include <memory>
 #include <string>
 #include <vector>
@@ -191,7 +192,27 @@ inline bool IsValidFileName(const std::wstring& name) {
             return false;
         }
     }
-    return name.back() != L' ' && name.back() != L'.';
+    if (name.back() == L' ' || name.back() == L'.') {
+        return false;
+    }
+    // Reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, also with an extension such as
+    // "NUL.txt"): Windows maps them to devices instead of files, so Explorer refuses them too.
+    std::wstring stem = name.substr(0, name.find(L'.'));
+    while (!stem.empty() && stem.back() == L' ') {
+        stem.pop_back();
+    }
+    for (auto& c : stem) {
+        c = static_cast<wchar_t>(std::towupper(c));
+    }
+    if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" || stem == L"CONIN$" ||
+        stem == L"CONOUT$") {
+        return false;
+    }
+    if (stem.size() == 4 && (stem.compare(0, 3, L"COM") == 0 || stem.compare(0, 3, L"LPT") == 0) &&
+        ((stem[3] >= L'1' && stem[3] <= L'9') || stem[3] == L'\u00B9' || stem[3] == L'\u00B2' || stem[3] == L'\u00B3')) {
+        return false;
+    }
+    return true;
 }
 
 inline std::wstring FormatSize(std::uint64_t bytes) {

@@ -161,6 +161,18 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(FormatSize(3482) == L"3.4 KB" && FormatSize(12) == L"12 bytes", L"English formatting");
     }
 
+    wprintf(L"[File name validation]\n");
+    {
+        CHECK(IsValidFileName(L"report.txt") && IsValidFileName(L"CONSOLE.log") && IsValidFileName(L"com10") &&
+                  IsValidFileName(L"nullable"),
+              L"ordinary names accepted (including ones starting like a device name)");
+        CHECK(!IsValidFileName(L"a\\b") && !IsValidFileName(L"..") && !IsValidFileName(L"x.") && !IsValidFileName(L"x "),
+              L"separators, dot names and trailing dot/space refused");
+        CHECK(!IsValidFileName(L"CON") && !IsValidFileName(L"nul.txt") && !IsValidFileName(L"Com1") &&
+                  !IsValidFileName(L"LPT9.tar.gz") && !IsValidFileName(L"aux .txt") && !IsValidFileName(L"COM\u00B9"),
+              L"reserved device names refused, with or without an extension");
+    }
+
     wprintf(L"[NameMatcher]\n");
     {
         NameMatcher w(L"*.jpg;*.png", false);
