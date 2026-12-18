@@ -1,4 +1,5 @@
 #include "ExplorerWindow.h"
+#include "Dialogs.h"
 #include "Theme.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -122,6 +123,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HACCEL accel = LoadAcceleratorsW(instance, MAKEINTRESOURCEW(IDR_ACCEL));
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // Secondary windows: Tab, Enter and Esc work, and the main window's shortcuts do not apply.
+        const HWND root = msg.hwnd ? GetAncestor(msg.hwnd, GA_ROOT) : nullptr;
+        if (IsMarkedDialog(root)) {
+            if (!IsDialogMessageW(root, &msg)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            continue;
+        }
         HWND focus = GetFocus();
         wchar_t cls[32]{};
         if (focus) {

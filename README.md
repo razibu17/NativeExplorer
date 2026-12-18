@@ -67,6 +67,8 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
 | **Undo** | Ctrl+Z undoes the last copy, move, rename or Recycle Bin deletion. |
+| **Edit** | *Edit with Notepad++* and *Edit with Notepad* in the context menu. F4 uses Notepad++ when it is installed, otherwise Notepad. |
+| **File hashes** | SHA-256 and SHA-512 of one or more files, computed in the background in a separate window (*SHA-256 / SHA-512…* in the context menu). Results can be copied in `sha256sum` format. |
 | **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculate size" in the context menu). |
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
 | **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
@@ -254,6 +256,7 @@ Press **F1** in the app to see the same list.
 | Ctrl+Z | Undo |
 | F6 / Shift+F6 | Copy / move to the other pane |
 | F2 | Rename. As in Explorer, the name is selected without its extension. |
+| F4 | Edit the selected file(s) with Notepad++, or Notepad |
 | Del / Shift+Del | Recycle Bin / permanent delete |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Shift+C | Copy path(s) |
@@ -312,6 +315,7 @@ NativeExplorer.exe /select,D:\a.txt  # opens the parent folder and selects the f
 - name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
 - the interface string table (both languages present, matching format specifiers, size formatting)
 - folder-size computation and cancellation
+- SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting (`tests\ToolsTest.cpp`)
 - the "move into the same folder" and "copy a folder into itself" guards
 
 ```powershell
@@ -341,12 +345,17 @@ src/
   Thumbnails.*        background thumbnail loader
   TabStrip.*          custom-drawn tab strip
   Lang.*, Strings.inc interface language (English / French) and the string table
+  ExplorerTools.cpp   main window commands that use other programs or secondary windows
+  Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
+  Hash.*              SHA-256 / SHA-512 (Windows CNG) and the results window
+  Dialogs.*           helpers shared by the secondary windows
   Theme.*             light/dark palettes, dark-mode helpers, dark menu bar
   app.rc, resource.h  menus (English and French), accelerators, icon, IDs, version (APP_VERSION_* in resource.h)
   app.manifest        PerMonitorV2 DPI, long paths, Common Controls 6
 tests/
   FileOpsTest.cpp     automated file-operation test suite
-  run-tests.ps1       builds and runs the suite
+  ToolsTest.cpp       hashes, argument quoting, starting an editor
+  run-tests.ps1       builds and runs both suites
 ```
 
 Background work never touches the UI from another thread. Directory listing, search, thumbnails, folder sizes, the drive list and file operations all run on worker threads and post their results to the window (`WM_APP + n` messages, see `resource.h`). Results that arrive after you have navigated away are discarded using per-tab generation counters and tab ids.

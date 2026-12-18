@@ -25,8 +25,12 @@ struct ContextMenuResult {
 };
 struct ContextMenuExtra {
     UINT id;                  // must be >= 0x8000 (outside the Shell's range)
-    std::wstring text;
+    std::wstring text;        // empty: separator
+    std::vector<ContextMenuExtra> children;  // not empty: submenu (id is then ignored)
+    bool heading = false;     // grayed title of a group
 };
+// Inserts the entries at the top of a menu, or at the given position. Returns the next position.
+UINT InsertMenuExtras(HMENU menu, const std::vector<ContextMenuExtra>& extras, UINT position = 0);
 ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
                                        const std::wstring& folderPath, bool background,
                                        const std::vector<ContextMenuExtra>& extras = {});
@@ -42,6 +46,7 @@ bool CopyTextToClipboard(HWND hwnd, const std::wstring& text);
 bool ReadClipboardFiles(HWND hwnd, std::vector<std::wstring>* paths, bool* move, DWORD* sequence);
 void OpenTerminalHere(const std::wstring& dir);
 
+std::wstring SystemErrorText(DWORD error);  // system message, in the Windows language
 std::wstring KnownFolder(REFKNOWNFOLDERID id);
 std::vector<std::wstring> EnumDrives();
 

@@ -12,6 +12,13 @@
 #include <deque>
 #include <unordered_map>
 
+// Asks before opening more files than this at once.
+constexpr size_t kMaxOpenAtOnce = 20;
+
+// Context menu command ids handled by RunToolCommand (ExplorerTools.cpp).
+constexpr UINT kFirstToolCommand = 0x8200;
+constexpr UINT kLastToolCommand = 0x82FF;
+
 enum class ViewMode { Large = 0, Medium = 1, Small = 2, List = 3, Details = 4 };
 
 // Remembered selection (by path), restored after a refresh / tab switch.
@@ -266,6 +273,13 @@ private:
     void UpdateOpsState();
     void PushUndo(UndoRecord record);
     void UndoLast();
+
+    // Other programs and secondary windows (ExplorerTools.cpp)
+    std::vector<std::wstring> SelectedFiles(int paneIndex) const;
+    std::vector<ContextMenuExtra> ToolExtras(int paneIndex) const;
+    void RunToolCommand(int paneIndex, UINT command);
+    void EditFiles(const std::vector<std::wstring>& files, bool preferPlus);
+    void HashFiles(std::vector<std::wstring> files);
 
     // Drives
     void RefreshDrives();

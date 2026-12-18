@@ -176,6 +176,21 @@ bool HandleContextMenuMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* r
     return false;
 }
 
+UINT InsertMenuExtras(HMENU menu, const std::vector<ContextMenuExtra>& extras, UINT position) {
+    for (const auto& e : extras) {
+        if (!e.children.empty()) {
+            HMENU sub = CreatePopupMenu();
+            InsertMenuExtras(sub, e.children);
+            InsertMenuW(menu, position++, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), e.text.c_str());
+        } else if (e.text.empty()) {
+            InsertMenuW(menu, position++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+        } else {
+            InsertMenuW(menu, position++, MF_BYPOSITION | MF_STRING | (e.heading ? MF_GRAYED : 0), e.id, e.text.c_str());
+        }
+    }
+    return position;
+}
+
 ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
                                        const std::wstring& folderPath, bool background,
                                        const std::vector<ContextMenuExtra>& extras) {
@@ -236,10 +251,7 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
             }
             if (SUCCEEDED(menu->QueryContextMenu(popup, 0, kFirst, kLast, flags))) {
                 if (!extras.empty()) {
-                    UINT pos = 0;
-                    for (const auto& e : extras) {
-                        InsertMenuW(popup, pos++, MF_BYPOSITION | MF_STRING, e.id, e.text.c_str());
-                    }
+                    const UINT pos = InsertMenuExtras(popup, extras);
                     InsertMenuW(popup, pos, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
                 }
                 menu->QueryInterface(IID_IContextMenu3, reinterpret_cast<void**>(&g_cm3));
@@ -454,6 +466,18 @@ void OpenTerminalHere(const std::wstring& dir) {
     if (!cmd.empty()) {
         ShellExecuteW(nullptr, L"open", cmd.c_str(), L"/k", dir.c_str(), SW_SHOWNORMAL);
     }
+}
+
+std::wstring SystemErrorText(DWORD error) {
+    wchar_t* buf = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                   nullptr, error, 0, reinterpret_cast<LPWSTR>(&buf), 0, nullptr);
+    std::wstring s = buf ? buf : Fmt(S::ErrorCodeFmt, static_cast<unsigned long>(error));
+    LocalFree(buf);
+    while (!s.empty() && s.back() <= L' ') {
+        s.pop_back();
+    }
+    return s;
 }
 
 std::wstring KnownFolder(REFKNOWNFOLDERID id) {

@@ -92,6 +92,20 @@ NE_STR(MenuDeleteFmt, L"Delete (%zu items)", L"Supprimer (%zu éléments)")
 NE_STR(MenuCopyPath, L"Copy path", L"Copier le chemin")
 NE_STR(MenuProperties, L"Properties", L"Propriétés")
 
+NE_STR(MenuEditPlus, L"Edit with Notepad++", L"Modifier avec Notepad++")
+NE_STR(MenuEditNotepad, L"Edit with Notepad", L"Modifier avec le Bloc-notes")
+NE_STR(MenuHash, L"SHA-256 / SHA-512…", L"SHA-256 / SHA-512…")
+NE_STR(EditorFailed, L"The text editor could not be started", L"Impossible de démarrer l'éditeur de texte")
+
+// --- Secondary windows ----------------------------------------------------------------------------
+NE_STR(BtnCancel, L"Cancel", L"Annuler")
+NE_STR(BtnClose, L"Close", L"Fermer")
+NE_STR(HashTitle, L"SHA-256 / SHA-512 - Native Explorer", L"SHA-256 / SHA-512 - Native Explorer")
+NE_STR(HashCopy256, L"Copy SHA-256", L"Copier SHA-256")
+NE_STR(HashCopy512, L"Copy SHA-512", L"Copier SHA-512")
+NE_STR(HashCopyAll, L"Copy all", L"Tout copier")
+NE_STR(HashFailedFmt, L"Cannot read the file: %s", L"Impossible de lire le fichier : %s")
+
 // --- Undo -----------------------------------------------------------------------------------------
 NE_STR(UndoMenu, L"Undo\tCtrl+Z", L"Annuler\tCtrl+Z")
 NE_STR(UndoMenuFmt, L"Undo %s\tCtrl+Z", L"Annuler %s\tCtrl+Z")
@@ -170,6 +184,7 @@ NE_STR(HelpShortcuts,
        L"Ctrl+Z\t\t\tUndo the last operation\n"
        L"F6 / Shift+F6\t\tCopy / Move to the other pane\n"
        L"F2\t\t\tRename\n"
+       L"F4\t\t\tEdit (Notepad++ or Notepad)\n"
        L"Del / Shift+Del\t\tRecycle Bin / Delete permanently\n"
        L"Ctrl+Shift+N\t\tNew folder\n"
        L"Ctrl+Shift+C\t\tCopy path\n"
@@ -202,6 +217,7 @@ NE_STR(HelpShortcuts,
        L"Ctrl+Z\t\t\tAnnuler la dernière opération\n"
        L"F6 / Maj+F6\t\tCopier / Déplacer vers l'autre panneau\n"
        L"F2\t\t\tRenommer\n"
+       L"F4\t\t\tModifier (Notepad++ ou Bloc-notes)\n"
        L"Suppr / Maj+Suppr\tCorbeille / Suppression définitive\n"
        L"Ctrl+Maj+N\t\tNouveau dossier\n"
        L"Ctrl+Maj+C\t\tCopier le chemin\n"

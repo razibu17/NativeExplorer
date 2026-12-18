@@ -56,6 +56,7 @@
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ControlFlowGuard>Guard</ControlFlowGuard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -65,7 +66,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -90,6 +91,7 @@
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ControlFlowGuard>Guard</ControlFlowGuard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -101,7 +103,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -124,6 +126,10 @@
     <ClCompile Include="src\Thumbnails.cpp" />
     <ClCompile Include="src\FileOps.cpp" />
     <ClCompile Include="src\Lang.cpp" />
+    <ClCompile Include="src\Dialogs.cpp" />
+    <ClCompile Include="src\ExplorerTools.cpp" />
+    <ClCompile Include="src\Hash.cpp" />
+    <ClCompile Include="src\Tools.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Common.h" />
@@ -136,6 +142,9 @@
     <ClInclude Include="src\Thumbnails.h" />
     <ClInclude Include="src\FileOps.h" />
     <ClInclude Include="src\Lang.h" />
+    <ClInclude Include="src\Dialogs.h" />
+    <ClInclude Include="src\Hash.h" />
+    <ClInclude Include="src\Tools.h" />
     <None Include="src\Strings.inc" />
     <ClInclude Include="src\resource.h" />
   </ItemGroup>

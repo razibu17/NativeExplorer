@@ -97,6 +97,8 @@
 #define IDM_TEXT_LAST           2245
 #define IDM_TEXT_LARGER         2246
 #define IDM_TEXT_SMALLER        2247
+#define IDM_EDIT_FILE           2248
+#define IDM_HASH                2249
 #define IDR_MAINMENU_FR         4
 
 #define WM_ENUM_DONE            (WM_APP + 1)

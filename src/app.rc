@@ -67,6 +67,9 @@ BEGIN
         MENUITEM "Copy to the other pane\tF6", IDM_COPY_OTHER
         MENUITEM "Move to the other pane\tShift+F6", IDM_MOVE_OTHER
         MENUITEM SEPARATOR
+        MENUITEM "Edit file\tF4", IDM_EDIT_FILE
+        MENUITEM "SHA-256 / SHA-512…", IDM_HASH
+        MENUITEM SEPARATOR
         MENUITEM "Rename\tF2", IDM_RENAME
         MENUITEM "Delete\tDel", IDM_DELETE
         MENUITEM "Delete permanently\tShift+Del", IDM_DELETE_PERMANENT
@@ -168,6 +171,9 @@ BEGIN
         MENUITEM "Copier vers l'autre panneau\tF6", IDM_COPY_OTHER
         MENUITEM "Déplacer vers l'autre panneau\tMaj+F6", IDM_MOVE_OTHER
         MENUITEM SEPARATOR
+        MENUITEM "Modifier le fichier\tF4", IDM_EDIT_FILE
+        MENUITEM "SHA-256 / SHA-512…", IDM_HASH
+        MENUITEM SEPARATOR
         MENUITEM "Renommer\tF2", IDM_RENAME
         MENUITEM "Supprimer\tSuppr", IDM_DELETE
         MENUITEM "Supprimer définitivement\tMaj+Suppr", IDM_DELETE_PERMANENT
@@ -266,6 +272,7 @@ BEGIN
     VK_TAB,     IDM_NEXT_TAB,         VIRTKEY, CONTROL
     VK_TAB,     IDM_PREV_TAB,         VIRTKEY, CONTROL, SHIFT
     VK_TAB,     IDM_SWITCH_PANE,      VIRTKEY
+    VK_F4,      IDM_EDIT_FILE,        VIRTKEY
     VK_F9,      IDM_TOGGLE_DUAL,      VIRTKEY
     "E",        IDM_TOGGLE_TREE,      VIRTKEY, CONTROL, SHIFT
     "P",        IDM_TOGGLE_PREVIEW,   VIRTKEY, ALT

@@ -50,7 +50,6 @@ constexpr UINT kMfFolderSize = 0x8108;
 constexpr size_t kMaxUndo = 20;
 
 constexpr size_t kMaxSearchResults = 50000;
-constexpr size_t kMaxOpenAtOnce = 20;
 
 enum TreeKind { kTreeFavorites = 1, kTreeThisPC = 2, kTreeFolder = 3, kTreeLoading = 4 };
 
@@ -295,12 +294,7 @@ std::wstring WindowText(HWND h) {
 }
 
 std::wstring ErrorText(DWORD error) {
-    wchar_t* buf = nullptr;
-    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                   nullptr, error, 0, reinterpret_cast<LPWSTR>(&buf), 0, nullptr);
-    std::wstring s = buf ? Trim(buf) : Fmt(S::ErrorCodeFmt, static_cast<unsigned long>(error));
-    LocalFree(buf);
-    return Fmt(S::CannotOpenFolderFmt, s.c_str());
+    return Fmt(S::CannotOpenFolderFmt, SystemErrorText(error).c_str());
 }
 
 // Target folder of a .lnk shortcut (to open it in the application rather than in Explorer).
@@ -1438,6 +1432,12 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         }
         break;
     }
+    case IDM_EDIT_FILE:
+        EditFiles(SelectedFiles(activePane_), true);
+        break;
+    case IDM_HASH:
+        HashFiles(SelectedFiles(activePane_));
+        break;
     case IDM_NEW_FOLDER:
         NewFolder();
         break;
@@ -1918,6 +1918,9 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
     if (!selectedDirs.empty()) {
         extras.push_back({kCmdFolderSize, T(S::MenuComputeSize)});
     }
+    for (auto& e : ToolExtras(paneIndex)) {
+        extras.push_back(std::move(e));
+    }
     const std::wstring folder = t.path;
     const ContextMenuResult res = ShowShellContextMenu(hwnd_, paths, screenPt, t.path, background, extras);
     if (res.verb == L"rename") {
@@ -1929,6 +1932,8 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
         PasteInto(paths.size() == 1 && selectedDirs.size() == 1 ? paths[0] : folder);
     } else if (res.verb == L"delete") {
         StartDelete(paths, res.shift);
+    } else if (res.extraCommand >= kFirstToolCommand && res.extraCommand <= kLastToolCommand) {
+        RunToolCommand(paneIndex, res.extraCommand);
     } else if (res.extraCommand == kCmdFolderSize) {
         int pi = 0;
         Tab* tab = nullptr;
@@ -4453,6 +4458,7 @@ bool ExplorerWindow::ShowMultiFolderMenu(int paneIndex, const std::vector<std::w
         return true;
     }
     AppendMenuW(menu, MF_STRING, kMfOpen, T(S::MenuOpen));
+    InsertMenuExtras(menu, ToolExtras(paneIndex), 1);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMfCut, T(S::MenuCut));
     AppendMenuW(menu, MF_STRING, kMfCopy, T(S::MenuCopy));
@@ -4468,6 +4474,10 @@ bool ExplorerWindow::ShowMultiFolderMenu(int paneIndex, const std::vector<std::w
         TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, hwnd_, nullptr));
     const bool shift = GetKeyState(VK_SHIFT) < 0;
     DestroyMenu(menu);
+    if (cmd >= kFirstToolCommand && cmd <= kLastToolCommand) {
+        RunToolCommand(paneIndex, cmd);
+        return true;
+    }
     switch (cmd) {
     case kMfOpen:
         OpenSelection();
