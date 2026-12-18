@@ -13,21 +13,42 @@ The user interface is available in **English (US)** and **French**; see [Languag
 
 ## Contents
 
-1. [Features](#features)
-2. [File operations and data safety](#file-operations-and-data-safety)
-3. [Drive selector](#drive-selector)
-4. [Search and filter syntax](#search-and-filter-syntax)
-5. [Undo (Ctrl+Z)](#undo-ctrlz)
-6. [Folder sizes and free space](#folder-sizes-and-free-space)
-7. [Language](#language)
-8. [Keyboard shortcuts](#keyboard-shortcuts)
-9. [Building](#building)
-10. [Running](#running)
-11. [Tests](#tests)
-12. [Project structure](#project-structure)
-13. [Settings](#settings)
-14. [Security notes](#security-notes)
-15. [Known limitations and roadmap](#known-limitations-and-roadmap)
+1. [Download](#download)
+2. [Features](#features)
+3. [File operations and data safety](#file-operations-and-data-safety)
+4. [Drive selector](#drive-selector)
+5. [Search and filter syntax](#search-and-filter-syntax)
+6. [Undo (Ctrl+Z)](#undo-ctrlz)
+7. [Folder sizes and free space](#folder-sizes-and-free-space)
+8. [Language](#language)
+9. [Keyboard shortcuts](#keyboard-shortcuts)
+10. [Building](#building)
+11. [Running](#running)
+12. [Tests](#tests)
+13. [Project structure](#project-structure)
+14. [Settings](#settings)
+15. [Security notes](#security-notes)
+16. [Known limitations and roadmap](#known-limitations-and-roadmap)
+17. [Releasing](#releasing)
+18. [License](#license)
+
+---
+
+## Download
+
+Ready-to-run builds are on the repository's **Releases** page. Each release has:
+- `NativeExplorer-vX.Y-x64.exe`: the application (single file, no installer);
+- `NativeExplorer-vX.Y-x64.zip`: the same executable with `LICENSE.txt` and `README.md`;
+- `SHA256SUMS.txt` and `SHA512SUMS.txt`: checksums of both files, also listed in the release notes.
+
+They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
+
+```powershell
+Get-FileHash .\NativeExplorer-v0.3-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.3-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+```
+
+The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
 
 ---
 
@@ -372,3 +393,26 @@ Delete the key to reset everything.
 - Breadcrumb address bar, editable favorites, recent folders.
 - More columns (created date, attributes, image dimensions), with column widths and sort order saved per folder.
 - Raise the warning level to `/W4` + `/analyze`, and add unit tests for the path helpers in `Common.h`.
+
+---
+
+## Releasing
+
+Releases are built and published by GitHub Actions (`.github/workflows/release.yml`):
+
+1. Set the new version in `src/resource.h` (`APP_VERSION_MAJOR`, `APP_VERSION_MINOR`, `APP_VERSION_STR`, `APP_VERSION_WSTR`) and at the top of this README, then commit.
+2. Tag and push: `git tag -a v0.4 -m "Native Explorer 0.4"` then `git push origin main v0.4`.
+
+The workflow then:
+- checks that the tag matches `APP_VERSION_STR` (it stops otherwise);
+- builds `Release|x64` on a Windows runner and runs the test suite;
+- packages the exe and the zip, computes SHA256 and SHA512 (`.github/scripts/package.ps1`);
+- creates the GitHub release with the files and the checksums in its notes.
+
+To (re)build the release of an existing tag: `gh workflow run release.yml -f tag=v0.3`. Re-running it replaces the files of that release.
+
+---
+
+## License
+
+Native Explorer is released under the [MIT License](LICENSE).

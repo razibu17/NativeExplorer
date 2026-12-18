@@ -1,0 +1,118 @@
+# Builds the release executable on GitHub and publishes it, with SHA256/SHA512 checksums,
+# as a GitHub release.
+#   - automatically when a version tag is pushed:  git tag v0.4 && git push origin v0.4
+#   - manually for an existing tag:                gh workflow run release.yml -f tag=v0.3
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish (e.g. v0.3)'
+        required: true
+
+permissions:
+  contents: write  # create the release and upload its files; nothing else
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The source is built from the tag; the release scripts and LICENSE come from the
+      # workflow's own commit (a tag created before them can still be released).
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: src-tag
+          persist-credentials: false
+
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: ci
+          sparse-checkout: |
+            .github
+            LICENSE
+          persist-credentials: false
+
+      - name: Check that the tag matches the version in resource.h
+        working-directory: src-tag
+        run: |
+          if ($env:TAG -notmatch '^v\d+(\.\d+)*$') { throw "Invalid tag '$env:TAG' (expected v<major>.<minor>)" }
+          $m = Select-String -Path src/resource.h -Pattern '#define\s+APP_VERSION_STR\s+"([^"]+)"'
+          if (-not $m) { throw 'APP_VERSION_STR not found in src/resource.h' }
+          $version = $m.Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG does not match APP_VERSION_STR $version" }
+          Write-Host "Version $version"
+
+      - name: Locate MSBuild and the C++ toolset
+        id: msbuild
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the C++ x64 tools found' }
+          $ver = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property catalog_productDisplayVersion
+          $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+          # The project targets v145 (Visual Studio 2026); fall back to v143 on a VS 2022 image.
+          $toolsets = Get-ChildItem "$vs\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets" -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-ChildItem $_.FullName -Directory } | ForEach-Object Name
+          $toolset = if ($toolsets -contains 'v145') { 'v145' } elseif ($toolsets -contains 'v143') { 'v143' } else { throw "No v145/v143 toolset (found: $toolsets)" }
+          Write-Host "Visual Studio $ver at $vs, toolset $toolset"
+          "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
+          "toolset=$toolset" >> $env:GITHUB_OUTPUT
+
+      - name: Build Release x64
+        working-directory: src-tag
+        run: |
+          & '${{ steps.msbuild.outputs.msbuild }}' NativeExplorer.sln /t:Rebuild /p:Configuration=Release /p:Platform=x64 `
+            /p:PlatformToolset=${{ steps.msbuild.outputs.toolset }} /m /nologo /v:m
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed ($LASTEXITCODE)" }
+          $v = (Get-Item bin/Release/NativeExplorer.exe).VersionInfo
+          Write-Host "Built NativeExplorer.exe, FileVersion $($v.FileVersion)"
+
+      - name: Run the test suite
+        working-directory: src-tag
+        run: |
+          ./tests/run-tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)" }
+
+      - name: Package and compute checksums
+        run: |
+          ./ci/.github/scripts/package.ps1 -Tag $env:TAG -Exe src-tag/bin/Release/NativeExplorer.exe `
+            -License ci/LICENSE -Readme src-tag/README.md -OutDir dist
+          Get-Content dist/SHA256SUMS.txt, dist/SHA512SUMS.txt
+
+      - name: Publish the GitHub release
+        run: |
+          $assets = @(Get-ChildItem dist -File | Where-Object Name -ne 'release-notes.md' | ForEach-Object FullName)
+          $title = "Native Explorer $($env:TAG.TrimStart('v'))"
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --title $title --notes-file dist/release-notes.md
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+            gh release upload $env:TAG @assets --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:TAG @assets --repo $env:GITHUB_REPOSITORY --verify-tag --title $title --notes-file dist/release-notes.md
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed' }
+
+      - name: Keep the files as a build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: NativeExplorer-${{ env.TAG }}-x64
+          path: dist/
+          if-no-files-found: error
