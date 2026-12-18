@@ -1,0 +1,38 @@
+# Once a week, compares the copy of bit7z in third_party/ with the latest release and the published
+# security advisories of bit7z, and opens an issue when an update is needed.
+# Manually: gh workflow run check-bit7z.yml
+# If a check fails (network, unexpected answer), the run fails and GitHub notifies the owner.
+name: Check bit7z
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'  # Mondays, 06:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write  # open the issue
+
+concurrency:
+  group: check-bit7z
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .github
+            third_party/README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Compare with the latest release and the security advisories
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/check-bit7z.ps1 -Repository $env:GITHUB_REPOSITORY
