@@ -2,9 +2,9 @@
 
 // Application version (shown in the "?" menu and the About box).
 #define APP_VERSION_MAJOR       0
-#define APP_VERSION_MINOR       2
-#define APP_VERSION_STR         "0.2"
-#define APP_VERSION_WSTR        L"0.2"
+#define APP_VERSION_MINOR       3
+#define APP_VERSION_STR         "0.3"
+#define APP_VERSION_WSTR        L"0.3"
 
 #define IDI_APP                 1
 #define IDR_ACCEL               2
