@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.3.1**
+**Version 0.3.2**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies.
@@ -44,8 +44,8 @@ Ready-to-run builds are on the repository's **Releases** page. Each release has:
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
 
 ```powershell
-Get-FileHash .\NativeExplorer-v0.3.1-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-Get-FileHash .\NativeExplorer-v0.3.1-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+Get-FileHash .\NativeExplorer-v0.3.2-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.3.2-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
 ```
 
 The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
