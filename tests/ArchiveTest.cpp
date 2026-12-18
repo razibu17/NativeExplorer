@@ -8,6 +8,7 @@
 #include "TestUtil.h"
 
 #include <clocale>
+#include <iterator>
 #include <map>
 
 static ExternalTools g_tools;
@@ -184,6 +185,13 @@ static void TestNames() {
           L"ordinary paths left alone");
 }
 
+// The copy engine reports long paths, and the work folder may have an 8.3 name (%TEMP% on GitHub).
+static std::wstring LongPath(const std::wstring& path) {
+    wchar_t buf[1024]{};
+    const DWORD n = GetLongPathNameW(path.c_str(), buf, static_cast<DWORD>(std::size(buf)));
+    return n && n < std::size(buf) ? buf : path;
+}
+
 static void RoundTrip(const std::wstring& archive, const std::wstring& src, const wchar_t* label) {
     ArcProgress progress;
     ArcError e;
@@ -205,7 +213,7 @@ static void RoundTrip(const std::wstring& archive, const std::wstring& src, cons
     CHECK(Tree(JoinPath(dest, FileNameOf(src))) == Tree(src), (std::wstring(label) + L": same names and SHA-256").c_str());
     CHECK(!Exists(job->stagingDir) && EnumerateDirectory(dest, true).size() == 1, (std::wstring(label) + L": staging folder removed").c_str());
     CHECK(moved && moved->undo.type == UndoType::RecycleCreated && moved->undo.label == UndoLabel::Extract &&
-              moved->undo.items.size() == 1 && EqualsPath(moved->undo.items[0].src, JoinPath(dest, FileNameOf(src))),
+              moved->undo.items.size() == 1 && EqualsPath(LongPath(moved->undo.items[0].src), LongPath(JoinPath(dest, FileNameOf(src)))),
           (std::wstring(label) + L": can be undone").c_str());
 }
 
