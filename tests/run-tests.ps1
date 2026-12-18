@@ -1,4 +1,4 @@
-﻿# Builds and runs the test benches: FileOpsTest (file operations) and ToolsTest (hashes, programs, archives).
+﻿# Builds and runs the test benches: FileOpsTest (file operations), ToolsTest (hashes, programs) and ArchiveTest.
 # Usage: powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-OtherVolume E:\]
 #   -OtherVolume: folder on another volume, to test copy/move between volumes.
 # The tests create random files in %TEMP%, check their SHA-256 hashes, then clean up.
@@ -14,12 +14,13 @@ New-Item -ItemType Directory $out -Force | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-# Two test programs, built and run at the same time.
-$opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /O2 /MP /DFILEOPS_TEST /I`"$src`""
+# Three test programs, built and run at the same time.
+$opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /Od /MP /DFILEOPS_TEST /I`"$src`""
 $libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib"
 $programs = [ordered]@{
     FileOpsTest = 'FileOps.cpp', 'ShellOps.cpp', 'Lang.cpp'
     ToolsTest   = 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
+    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
 }
 $builds = foreach ($name in $programs.Keys) {
     $exe = Join-Path $out "$name.exe"
@@ -27,15 +28,31 @@ $builds = foreach ($name in $programs.Keys) {
     $obj = Join-Path $out "obj-$name"
     New-Item -ItemType Directory $obj -Force | Out-Null
     $files = "`"$PSScriptRoot\$name.cpp`" " + (($programs[$name] | ForEach-Object { "`"$src\$_`"" }) -join ' ')
+    $before = ''
+    $extra = ''
+    $extraLibs = ''
+    if ($name -eq 'ArchiveTest') {
+        # bit7z is compiled separately, with its own definitions and without its warnings.
+        $bit7z = Join-Path $root 'third_party\bit7z'
+        $zipInc = "/I`"$bit7z\include`" /I`"$root\third_party\7zip\CPP`""
+        $lib = Join-Path $obj 'bit7z.lib'
+        New-Item -ItemType Directory "$obj\bit7z" -Force | Out-Null
+        $newest = (Get-ChildItem (Join-Path $root 'third_party') -Recurse -File | Measure-Object LastWriteTime -Maximum).Maximum
+        $before = if ((Test-Path $lib) -and (Get-Item $lib).LastWriteTime -gt $newest) { '' } else { "@cl /nologo /c /w /std:c++20 /EHsc /utf-8 /O2 /MP /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DBIT7Z_USE_NATIVE_STRING " +
+            "$zipInc /I`"$bit7z\include\bit7z`" /I`"$bit7z\src`" `"$bit7z\src\*.cpp`" `"$bit7z\src\internal\*.cpp`" /Fo`"$obj\bit7z\\`"`r`n" +
+            "@lib /nologo /out:`"$lib`" `"$obj\bit7z\*.obj`"`r`n" }
+        $extra = "/DBIT7Z_USE_NATIVE_STRING $zipInc"
+        $extraLibs = "`"$lib`""
+    }
     $cmdFile = Join-Path $obj 'build.cmd'  # UTF-8 without BOM: the paths may contain any character
-    [IO.File]::WriteAllText($cmdFile, "@chcp 65001 >nul`r`n@call `"$vcvars`" >nul 2>&1`r`n@cl $opt $files /Fo`"$obj\\`" /Fe`"$exe`" /link $libs`r`n")
+    [IO.File]::WriteAllText($cmdFile, "@chcp 65001 >nul`r`n@call `"$vcvars`" >nul 2>&1`r`n$before@cl $opt $extra $files /Fo`"$obj\\`" /Fe`"$exe`" /link $libs $extraLibs`r`n")
     $log = Join-Path $obj 'build.log'
     $p = Start-Process cmd.exe -ArgumentList "/d /c `"$cmdFile`"" -PassThru -NoNewWindow -RedirectStandardOutput $log
     [pscustomobject]@{ Name = $name; Exe = $exe; Log = $log; Process = $p }
 }
 foreach ($b in $builds) {
     $b.Process.WaitForExit()
-    Get-Content $b.Log -Encoding UTF8 | Select-String -Pattern "error|warning"
+    Get-Content $b.Log -Encoding UTF8 | Select-String -Pattern "(error|warning) [A-Z]+[0-9]+"
     if (-not (Test-Path $b.Exe)) { throw "Build failed: $($b.Name)" }
 }
 

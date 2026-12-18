@@ -387,8 +387,8 @@ void Run(FileOpResult& r) {
         u.label = UndoLabel::Copy;
         break;
     case FileOpKind::Move:
-        u.type = UndoType::MoveBack;
-        u.label = UndoLabel::Move;
+        u.type = req.stagingDir.empty() ? UndoType::MoveBack : UndoType::RecycleCreated;
+        u.label = req.stagingDir.empty() ? UndoLabel::Move : UndoLabel::Extract;
         break;
     case FileOpKind::Recycle:
         u.type = UndoType::Restore;
@@ -404,6 +404,9 @@ unsigned __stdcall Worker(void* p) {
     std::unique_ptr<Job> job(static_cast<Job*>(p));
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     Run(*job->result);
+    if (!job->result->request.stagingDir.empty()) {
+        RemoveTree(job->result->request.stagingDir);
+    }
     if (SUCCEEDED(co)) {
         CoUninitialize();
     }
@@ -415,6 +418,32 @@ unsigned __stdcall Worker(void* p) {
 }
 
 }  // namespace
+
+bool RemoveTree(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(JoinPath(dir, L"*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
+                continue;
+            }
+            const std::wstring path = JoinPath(dir, fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
+                SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+            }
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                DeleteFileW(path.c_str());
+            } else if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                RemoveDirectoryW(path.c_str());  // the link itself
+            } else {
+                RemoveTree(path);
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    SetFileAttributesW(dir.c_str(), FILE_ATTRIBUTE_DIRECTORY);
+    return RemoveDirectoryW(dir.c_str()) != FALSE;
+}
 
 std::vector<std::wstring> FilterSources(FileOpKind kind, const std::vector<std::wstring>& sources,
                                         const std::wstring& destDir) {

@@ -97,6 +97,37 @@ NE_STR(MenuEditNotepad, L"Edit with Notepad", L"Modifier avec le Bloc-notes")
 NE_STR(MenuHash, L"SHA-256 / SHA-512…", L"SHA-256 / SHA-512…")
 NE_STR(EditorFailed, L"The text editor could not be started", L"Impossible de démarrer l'éditeur de texte")
 
+// --- Archives -------------------------------------------------------------------------------------
+NE_STR(ArcNeeds7Zip, L"Opening archives here requires 7-Zip (64-bit)", L"L'ouverture des archives ici nécessite 7-Zip (64 bits)")
+NE_STR(ArcWrongPassword, L"Password missing or incorrect", L"Mot de passe absent ou incorrect")
+NE_STR(ArcDamaged, L"The archive is damaged, or its content does not match its extension",
+       L"L'archive est endommagée, ou son contenu ne correspond pas à son extension")
+NE_STR(ArcReadOnly, L"Not available inside an archive: extract the files first",
+       L"Indisponible dans une archive : extrayez d'abord les fichiers")
+NE_STR(ArcListCutFmt, L"Only the first %zu entries of the archive are shown",
+       L"Seules les %zu premières entrées de l'archive sont affichées")
+NE_STR(ArcSkippedFmt, L"%zu entries were left out (unsafe name, duplicate or link).",
+       L"%zu entrées ont été ignorées (nom dangereux, doublon ou lien).")
+NE_STR(ArcMenu, L"Archive", L"Archive")
+NE_STR(ArcExtractHere, L"Extract here", L"Extraire ici")
+NE_STR(ArcExtractToFmt, L"Extract to “%s\\”", L"Extraire vers « %s\\ »")
+NE_STR(ArcExtractEach, L"Extract each to its own folder", L"Extraire chacune dans son dossier")
+NE_STR(ArcExtractPane, L"Extract to the other pane", L"Extraire vers l'autre panneau")
+NE_STR(ArcExtractChoose, L"Extract to…", L"Extraire vers…")
+NE_STR(ArcCompressFmt, L"Compress to “%s”", L"Compresser vers « %s »")
+NE_STR(ArcDialog7Zip, L"Compress with 7-Zip…", L"Compresser avec 7-Zip…")
+NE_STR(ArcDialogWinRar, L"Compress with WinRAR…", L"Compresser avec WinRAR…")
+NE_STR(ArcDefaultName, L"Archive", L"Archive")
+NE_STR(ArcJobExtractFmt, L"Extracting %s", L"Extraction de %s")
+NE_STR(ArcJobCreateFmt, L"Creating %s", L"Création de %s")
+NE_STR(ArcJobCancelling, L"Cancelling…", L"Annulation…")
+NE_STR(ArcToolFailed, L"The external program reported an error: nothing was extracted or created",
+       L"Le programme externe a signalé une erreur : rien n'a été extrait ni créé")
+NE_STR(PwdTitle, L"Password", L"Mot de passe")
+NE_STR(PwdAskFmt, L"%s is protected by a password.", L"%s est protégé par un mot de passe.")
+NE_STR(PwdWrong, L"Incorrect password. Try again.", L"Mot de passe incorrect. Réessayez.")
+NE_STR(BtnOk, L"OK", L"OK")
+
 // --- Secondary windows ----------------------------------------------------------------------------
 NE_STR(BtnCancel, L"Cancel", L"Annuler")
 NE_STR(BtnClose, L"Close", L"Fermer")
@@ -113,12 +144,14 @@ NE_STR(UndoLabelCopyFmt, L"copy of %s", L"la copie de %s")
 NE_STR(UndoLabelMoveFmt, L"move of %s", L"le déplacement de %s")
 NE_STR(UndoLabelDeleteFmt, L"deletion of %s", L"la suppression de %s")
 NE_STR(UndoLabelRenameFmt, L"rename of “%s”", L"le renommage de « %s »")
+NE_STR(UndoLabelExtractFmt, L"extraction of %s", L"l'extraction de %s")
+NE_STR(UndoLabelCompressFmt, L"creation of “%s”", L"la création de « %s »")
 NE_STR(UndoTitle, L"Undo", L"Annuler")
-NE_STR(UndoCopyConfirmFmt, L"Undo %s?\n\n%zu item(s) created by the copy will be moved to the Recycle Bin.",
-       L"Annuler %s ?\n\n%zu élément(s) créé(s) par la copie seront placés dans la Corbeille.")
+NE_STR(UndoCopyConfirmFmt, L"Undo %s?\n\n%zu item(s) created by this operation will be moved to the Recycle Bin.",
+       L"Annuler %s ?\n\n%zu élément(s) créé(s) par cette opération seront placés dans la Corbeille.")
 NE_STR(NothingToUndo, L"Nothing to undo", L"Rien à annuler")
-NE_STR(UndoCopiesGone, L"The copied items no longer exist: nothing to undo",
-       L"Les éléments copiés n'existent plus : rien à annuler")
+NE_STR(UndoCopiesGone, L"The created items no longer exist: nothing to undo",
+       L"Les éléments créés n'existent plus : rien à annuler")
 
 // --- File operations ------------------------------------------------------------------------------
 NE_STR(CloseWhileRunningFmt,
@@ -293,10 +326,14 @@ NE_STR(HelpAboutFmt,
        L"Tabs, dual pane, preview, recursive search with regular expressions, "
        L"background file operations with undo (Ctrl+Z).\n\n"
        L"Copies, moves and deletions use the Windows copy engine "
-       L"(IFileOperation): same conflict and progress dialogs as Explorer.",
+       L"(IFileOperation): same conflict and progress dialogs as Explorer.\n\n"
+       L"Archives: bit7z 4.1.0 (Mozilla Public License 2.0, github.com/rikyoz/bit7z) and the 7z.dll of the "
+       L"installed 7-Zip. Licenses: THIRD-PARTY-NOTICES.md, in the .zip download and with the source code.",
        L"Native Explorer — version %s\n\n"
        L"Explorateur de fichiers natif pour Windows (Win32, C++20).\n"
        L"Onglets, double panneau, aperçu, recherche récursive avec expressions régulières, "
        L"opérations sur les fichiers en arrière-plan avec annulation (Ctrl+Z).\n\n"
        L"Les copies, déplacements et suppressions utilisent le moteur de copie de Windows "
-       L"(IFileOperation) : mêmes dialogues de conflit et de progression que l'Explorateur.")
+       L"(IFileOperation) : mêmes dialogues de conflit et de progression que l'Explorateur.\n\n"
+       L"Archives : bit7z 4.1.0 (Mozilla Public License 2.0, github.com/rikyoz/bit7z) et le fichier 7z.dll de "
+       L"7-Zip installé. Licences : THIRD-PARTY-NOTICES.md, dans le téléchargement .zip et avec le code source.")

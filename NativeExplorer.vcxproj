@@ -130,6 +130,21 @@
     <ClCompile Include="src\ExplorerTools.cpp" />
     <ClCompile Include="src\Hash.cpp" />
     <ClCompile Include="src\Tools.cpp" />
+    <ClCompile Include="src\ArchiveJobs.cpp" />
+    <ClCompile Include="src\Archive.cpp">
+      <PreprocessorDefinitions>BIT7Z_USE_NATIVE_STRING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>third_party\bit7z\include;third_party\7zip\CPP;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemGroup>
+  <!-- bit7z (see third_party\README.md). Same security options as our code; its warnings are not shown. -->
+  <ItemGroup>
+    <ClCompile Include="third_party\bit7z\src\*.cpp;third_party\bit7z\src\internal\*.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <ObjectFileName>$(IntDir)bit7z\</ObjectFileName>
+      <PreprocessorDefinitions>BIT7Z_USE_NATIVE_STRING;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>third_party\bit7z\include;third_party\bit7z\include\bit7z;third_party\bit7z\src;third_party\7zip\CPP;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Common.h" />
@@ -145,6 +160,8 @@
     <ClInclude Include="src\Dialogs.h" />
     <ClInclude Include="src\Hash.h" />
     <ClInclude Include="src\Tools.h" />
+    <ClInclude Include="src\Archive.h" />
+    <ClInclude Include="src\ArchiveJobs.h" />
     <None Include="src\Strings.inc" />
     <ClInclude Include="src\resource.h" />
   </ItemGroup>

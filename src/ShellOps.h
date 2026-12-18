@@ -10,7 +10,8 @@ HIMAGELIST GetShellImageList(int shil);
 int GetFileIconIndex(const std::wstring& path, bool isDir, DWORD attributes);
 int GetRealIconIndex(const std::wstring& path);  // reads the actual file (drives, special folders)
 std::wstring GetTypeName(const std::wstring& path, bool isDir, DWORD attributes);
-void FillShellInfo(FileItem& item);  // icon + type, cached per extension (thread-safe)
+// Icon + type, cached per extension (thread-safe). onDisk = false: the path is never opened.
+void FillShellInfo(FileItem& item, bool onDisk = true);
 
 bool OpenPath(const std::wstring& path, bool isDir);
 bool ShowProperties(HWND hwnd, const std::wstring& path);
@@ -24,7 +25,7 @@ struct ContextMenuResult {
     UINT extraCommand = 0;    // id of an entry added by the caller
 };
 struct ContextMenuExtra {
-    UINT id;                  // must be >= 0x8000 (outside the Shell's range)
+    UINT id = 0;              // must be >= 0x8000 (outside the Shell's range)
     std::wstring text;        // empty: separator
     std::vector<ContextMenuExtra> children;  // not empty: submenu (id is then ignored)
     bool heading = false;     // grayed title of a group

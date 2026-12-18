@@ -29,7 +29,7 @@ struct FileOpItem {
 enum class UndoType { None, RecycleCreated, MoveBack, Restore };
 
 // What the undo entry describes; the menu text is built from it in the current GUI language.
-enum class UndoLabel { Copy, Move, Delete, Rename };
+enum class UndoLabel { Copy, Move, Delete, Rename, Extract, Compress };
 
 struct UndoRecord {
     UndoType type = UndoType::None;
@@ -45,7 +45,13 @@ struct FileOpRequest {
     std::vector<FileOpItem> items;
     DWORD clipboardSeq = 0;  // cut/paste: empty the clipboard only if it has not changed
     bool isUndo = false;
+    // Move of extracted files out of their temporary staging folder: the folder is removed at the
+    // end, and undoing sends the new files to the Recycle Bin.
+    std::wstring stagingDir;
 };
+
+// Deletes a folder created by this application, with its content. Links inside it are removed, never followed.
+bool RemoveTree(const std::wstring& dir);
 
 struct FileOpResult {
     std::uint64_t id = 0;

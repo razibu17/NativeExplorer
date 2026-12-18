@@ -149,6 +149,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
     }
 
+    CleanArchiveTemp();
     OleUninitialize();
     return static_cast<int>(msg.wParam);
 }

@@ -92,6 +92,10 @@ struct EnumJob {
     std::uint64_t gen = 0;
     std::wstring path;
     bool showHidden = false;
+    std::wstring archive;  // path is inside this archive
+    std::wstring password;
+    std::shared_ptr<ArcProgress> listing;
+    ~EnumJob() { ClearSecret(password); }
 };
 
 struct EnumResult {
@@ -103,7 +107,34 @@ struct EnumResult {
     bool hasSpace = false;
     std::uint64_t freeBytes = 0;
     std::uint64_t diskBytes = 0;
+    bool passwordTried = false;
+    std::wstring note;
 };
+
+// Errors of archives travel with the Windows errors (bit 29 = defined by the application).
+constexpr DWORD kArcErrorBase = 0x20000100;
+constexpr DWORD ArcErrorCode(ArcStatus s) {
+    return kArcErrorBase + static_cast<DWORD>(s);
+}
+
+void EnumArchive(const EnumJob& job, EnumResult* r) {
+    ArcError e;
+    r->passwordTried = !job.password.empty();
+    const auto list = ListArchive(DetectTools().sevenZipDll, job.archive, job.password, *job.listing, &e);
+    if (!list) {
+        r->error = e.status == ArcStatus::Failed ? e.code : ArcErrorCode(e.status);
+        return;
+    }
+    const std::wstring inner = job.path.size() > job.archive.size() ? job.path.substr(job.archive.size() + 1) : L"";
+    if (!ArchiveFolder(*list, inner, job.path, job.showHidden, &r->items)) {
+        r->error = ERROR_PATH_NOT_FOUND;
+    }
+    if (list->truncated) {
+        r->note = Fmt(S::ArcListCutFmt, list->entries.size());
+    } else if (list->skipped) {
+        r->note = Fmt(S::ArcSkippedFmt, list->skipped);
+    }
+}
 
 struct SearchJob {
     HWND hwnd = nullptr;
@@ -157,13 +188,18 @@ unsigned __stdcall EnumThread(void* p) {
     result->tabId = job->tabId;
     result->gen = job->gen;
     result->path = job->path;
-    result->items = EnumerateDirectory(job->path, job->showHidden, &result->error);
+    if (job->archive.empty()) {
+        result->items = EnumerateDirectory(job->path, job->showHidden, &result->error);
+    } else {
+        EnumArchive(*job, result.get());
+    }
     // Icons and types are computed here, not on the UI thread (SHGetFileInfo can read the file).
     for (auto& item : result->items) {
-        FillShellInfo(item);
+        FillShellInfo(item, job->archive.empty());
     }
     ULARGE_INTEGER freeToCaller{}, total{};
-    if (result->error == ERROR_SUCCESS && GetDiskFreeSpaceExW(job->path.c_str(), &freeToCaller, &total, nullptr)) {
+    if (result->error == ERROR_SUCCESS && job->archive.empty() &&
+        GetDiskFreeSpaceExW(job->path.c_str(), &freeToCaller, &total, nullptr)) {
         result->hasSpace = true;
         result->freeBytes = freeToCaller.QuadPart;
         result->diskBytes = total.QuadPart;
@@ -294,6 +330,9 @@ std::wstring WindowText(HWND h) {
 }
 
 std::wstring ErrorText(DWORD error) {
+    if (error >= kArcErrorBase && error < kArcErrorBase + 0x10) {
+        return ArcError{static_cast<ArcStatus>(error - kArcErrorBase), 0, {}}.Text();
+    }
     return Fmt(S::CannotOpenFolderFmt, SystemErrorText(error).c_str());
 }
 
@@ -400,6 +439,7 @@ struct NavJob {
     std::vector<std::wstring> candidates;  // one path, or the history entries to try in order
     bool history = false;
     NavFileMode fileMode = NavFileMode::Open;
+    bool newTab = false;  // the tab shows nothing yet
 };
 
 struct NavResult {
@@ -407,12 +447,37 @@ struct NavResult {
     std::uint64_t navGen = 0;
     NavOutcome outcome = NavOutcome::NotFound;
     std::wstring path;    // folder (normalized) or file to open
+    std::wstring archive; // path is inside this archive file
     std::wstring select;  // item to select (file passed in Select mode)
     size_t candidate = 0; // index of the chosen candidate
     DWORD error = 0;
 };
 
-void ResolveOne(const std::wstring& raw, NavFileMode fileMode, NavResult* r) {
+// Location in an archive (C:\\dir\\a.zip or C:\\dir\\a.zip\\sub). False: to be handled as an ordinary path.
+bool ResolveArchive(const std::wstring& full, bool newTab, NavResult* r) {
+    std::wstring archive;
+    std::wstring inner;
+    const std::wstring path = StripTrailingSlash(NormalizePath(full));
+    if (!SplitArchivePath(path, &archive, &inner)) {
+        return false;
+    }
+    if (!DetectTools().sevenZipDll.empty()) {
+        r->outcome = NavOutcome::Folder;
+        r->path = path;
+        r->archive = archive;
+        return true;
+    }
+    if (inner.empty() && !newTab) {
+        return false;  // opened with its usual application
+    }
+    // Also a tab restored at startup: it must not start another program.
+    r->outcome = NavOutcome::NotFound;
+    r->path = path;
+    r->error = ArcErrorCode(ArcStatus::NoEngine);
+    return true;
+}
+
+void ResolveOne(const std::wstring& raw, NavFileMode fileMode, bool newTab, NavResult* r) {
     std::wstring full = raw;
     DWORD attr = GetFileAttributesW(full.c_str());
     DWORD error = attr == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
@@ -426,6 +491,10 @@ void ResolveOne(const std::wstring& raw, NavFileMode fileMode, NavResult* r) {
                 error = GetLastError();
             }
         }
+    }
+    if ((attr == INVALID_FILE_ATTRIBUTES || (!(attr & FILE_ATTRIBUTE_DIRECTORY) && fileMode == NavFileMode::Open)) &&
+        ResolveArchive(full, newTab, r)) {
+        return;
     }
     if (attr == INVALID_FILE_ATTRIBUTES) {
         r->outcome = NavOutcome::NotFound;
@@ -469,9 +538,13 @@ unsigned __stdcall NavThread(void* p) {
                 r->candidate = i;
                 break;
             }
+            if (ResolveArchive(job->candidates[i], true, r.get()) && r->outcome == NavOutcome::Folder) {
+                r->candidate = i;
+                break;
+            }
         }
     } else if (!job->candidates.empty()) {
-        ResolveOne(job->candidates[0], job->fileMode, r.get());
+        ResolveOne(job->candidates[0], job->fileMode, job->newTab, r.get());
     }
     if (PostMessageW(job->hwnd, WM_NAV_RESOLVED, 0, reinterpret_cast<LPARAM>(r.get()))) {
         r.release();
@@ -1013,6 +1086,9 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_FILEOP_DONE:
         OnFileOpDone(lParam);
         return 0;
+    case WM_ARCHIVE_DONE:
+        OnArchiveDone(lParam);
+        return 0;
     case WM_DIRSIZE_DONE:
         OnDirSizeDone(lParam);
         return 0;
@@ -1046,7 +1122,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         if (closePrompt_ || closeWhenIdle_) {
             return 0;  // prompt already shown, or close already scheduled
         }
-        const int running = fileOps_.Running();
+        const int running = RunningOps();
         if (running > 0) {
             const std::wstring text = Fmt(S::CloseWhileRunningFmt, running);
             closePrompt_ = true;
@@ -1056,7 +1132,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 SaveSettings();
                 // The operations may have finished while the prompt was open (their completion is handled
                 // by the dialog's loop): without this check, the window stayed hidden and never closed.
-                if (fileOps_.Running() == 0) {
+                if (RunningOps() == 0) {
                     DestroyWindow(hwnd_);
                     return 0;
                 }
@@ -1070,12 +1146,15 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_QUERYENDSESSION:
-        return fileOps_.Running() > 0 ? FALSE : TRUE;
+        return RunningOps() > 0 ? FALSE : TRUE;
     case WM_DESTROY:
         for (auto& p : panes_) {
             for (auto& t : p.tabList) {
                 CancelSearch(*t);
                 CancelDirSizes(*t);
+                if (t->listing) {
+                    t->listing->cancel = true;
+                }
             }
             if (p.list) {
                 RevokeDragDrop(p.list);
@@ -1402,6 +1481,10 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         Paste();
         break;
     case IDM_PROPERTIES: {
+        if (!tab.archive.empty()) {
+            ShowProperties(hwnd_, tab.archive);
+            break;
+        }
         auto paths = SelectedPaths(activePane_);
         if (paths.size() > 1) {
             ComPtr<IDataObject> data;
@@ -1433,16 +1516,22 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         break;
     }
     case IDM_EDIT_FILE:
-        EditFiles(SelectedFiles(activePane_), true);
+        if (!BlockedInArchive(tab)) {
+            EditFiles(SelectedFiles(activePane_), true);
+        }
         break;
     case IDM_HASH:
-        HashFiles(SelectedFiles(activePane_));
+        if (!BlockedInArchive(tab)) {
+            HashFiles(SelectedFiles(activePane_));
+        }
         break;
     case IDM_NEW_FOLDER:
         NewFolder();
         break;
     case IDM_OPEN_TERMINAL:
-        OpenTerminalHere(tab.path);
+        if (!BlockedInArchive(tab)) {
+            OpenTerminalHere(tab.path);
+        }
         break;
     case IDM_NEW_TAB:
         NewTab(activePane_, tab.path, true);
@@ -1481,6 +1570,9 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         OpenDriveList(1);
         break;
     case IDM_FOLDER_SIZES: {
+        if (!tab.archive.empty()) {
+            break;  // already shown
+        }
         if (tab.searchMode) {
             MessageBeep(MB_OK);
             break;
@@ -1511,6 +1603,9 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         }
         break;
     default:
+        if (static_cast<UINT>(id) >= kFirstToolCommand && static_cast<UINT>(id) <= kLastToolCommand) {
+            RunToolCommand(activePane_, static_cast<UINT>(id));
+        }
         break;
     }
 }
@@ -1660,7 +1755,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
     case LVN_BEGINLABELEDITW: {
         auto* di = reinterpret_cast<NMLVDISPINFOW*>(hdr);
         const int i = di->item.iItem;
-        if (i < 0 || i >= static_cast<int>(t.viewItems.size())) {
+        if (i < 0 || i >= static_cast<int>(t.viewItems.size()) || BlockedInArchive(t)) {
             return TRUE;
         }
         HWND edit = ListView_GetEditControl(p.list);
@@ -1892,6 +1987,10 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
         }
     }
 
+    if (!t.archive.empty()) {
+        ShowInsideArchiveMenu(paneIndex, screenPt);  // the Shell knows nothing about these paths
+        return;
+    }
     const auto idx = SelectedIndices(paneIndex);
     const auto paths = SelectedPaths(paneIndex);
     const bool background = paths.empty();
@@ -2267,6 +2366,10 @@ std::wstring ExplorerWindow::UndoText(const UndoRecord& record) const {
         return Fmt(S::UndoLabelMoveFmt, count.c_str());
     case UndoLabel::Delete:
         return Fmt(S::UndoLabelDeleteFmt, count.c_str());
+    case UndoLabel::Extract:
+        return Fmt(S::UndoLabelExtractFmt, count.c_str());
+    case UndoLabel::Compress:
+        return Fmt(S::UndoLabelCompressFmt, record.labelName.c_str());
     case UndoLabel::Rename:
         return Fmt(S::UndoLabelRenameFmt, record.labelName.c_str());
     case UndoLabel::Copy:
@@ -2699,6 +2802,7 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     job->candidates = std::move(candidates);
     job->history = history;
     job->fileMode = fileMode;
+    job->newTab = t.path.empty();
     if (!StartThread(NavThread, job)) {
         delete job;
         t.navPending = false;
@@ -2741,7 +2845,7 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
                 select = t->path;  // back to the parent: select the folder we came from
             }
         }
-        CommitNavigation(paneIndex, *t, r->path, t->navAddHistory, select);
+        CommitNavigation(paneIndex, *t, r->path, r->archive, t->navAddHistory, select);
         if (FindTab(tabId, &paneIndex, &t) && paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
             UpdateChrome();
             SyncTreeToPath(t->path);
@@ -2804,8 +2908,8 @@ void ExplorerWindow::NavigationFailed(int paneIndex, Tab& t, const std::wstring&
     }
 }
 
-void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring& resolved, bool addHistory,
-                                      const std::wstring& selectPath) {
+void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring& resolved, const std::wstring& archive,
+                                      bool addHistory, const std::wstring& selectPath) {
     const std::wstring full = resolved;
 
     CancelSearch(t);
@@ -2819,6 +2923,9 @@ void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring&
     t.filter.clear();
     t.filterError.clear();
     t.path = full;
+    t.archive = archive;
+    t.archiveNote.clear();
+    t.passwordRefused = false;
     if (addHistory) {
         if (!t.history.empty() && t.historyIndex + 1 < t.history.size()) {
             t.history.erase(t.history.begin() + static_cast<std::ptrdiff_t>(t.historyIndex + 1), t.history.end());
@@ -2927,7 +3034,11 @@ void ExplorerWindow::RefreshAll() {
     }
 }
 
-void ExplorerWindow::BeginEnum(int paneIndex, Tab& tab) {
+void ExplorerWindow::BeginEnum(int paneIndex, Tab& tab, const std::wstring& password) {
+    if (tab.listing) {
+        tab.listing->cancel = true;  // its result would be ignored
+        tab.listing.reset();
+    }
     tab.gen = nextGen_++;
     tab.loading = true;
     auto* job = new EnumJob();
@@ -2936,6 +3047,12 @@ void ExplorerWindow::BeginEnum(int paneIndex, Tab& tab) {
     job->gen = tab.gen;
     job->path = tab.path;
     job->showHidden = showHidden_;
+    if (!tab.archive.empty()) {
+        tab.listing = std::make_shared<ArcProgress>();
+        job->archive = tab.archive;
+        job->password = password;
+        job->listing = tab.listing;
+    }
     if (!StartThread(EnumThread, job)) {
         delete job;
         tab.loading = false;
@@ -2955,6 +3072,8 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     }
     t->loading = false;
     t->error = r->error;
+    t->listing.reset();
+    t->archiveNote = r->note;
     t->hasSpace = r->hasSpace;
     t->freeBytes = r->freeBytes;
     t->diskBytes = r->diskBytes;
@@ -2972,6 +3091,23 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     if (displayed && paneIndex == activePane_) {
         UpdateStatus();
         SetTimer(hwnd_, kTimerSelection, 60, nullptr);
+    }
+    if (t->error == ArcErrorCode(ArcStatus::Password) && displayed && !passwordPrompt_ && !t->passwordRefused) {
+        // The names themselves are encrypted.
+        const std::uint64_t id = t->id;
+        const std::uint64_t gen = t->gen;
+        std::wstring password;
+        passwordPrompt_ = true;
+        const bool ok = PromptPassword(hwnd_, instance_, FileNameOf(t->archive), r->passwordTried, *pal_, &password);
+        passwordPrompt_ = false;
+        if (FindTab(id, &paneIndex, &t) && t->gen == gen) {  // the prompt lets other messages through
+            if (ok) {
+                BeginEnum(paneIndex, *t, password);
+            } else {
+                t->passwordRefused = true;
+            }
+        }
+        ClearSecret(password);
     }
 }
 
@@ -3012,9 +3148,10 @@ void ExplorerWindow::UpdateWatches() {
             if (t->path.empty()) {
                 continue;
             }
-            const bool dup = std::any_of(dirs.begin(), dirs.end(), [&](const std::wstring& d) { return EqualsPath(d, t->path); });
+            const std::wstring dir = t->archive.empty() ? t->path : ParentPath(t->archive);
+            const bool dup = std::any_of(dirs.begin(), dirs.end(), [&](const std::wstring& d) { return EqualsPath(d, dir); });
             if (!dup) {
-                dirs.push_back(t->path);
+                dirs.push_back(dir);
             }
         }
     }
@@ -3402,11 +3539,13 @@ void ExplorerWindow::UpdateStatus() {
         }
     } else if (!t.filter.empty()) {
         right = Fmt(regex_ ? S::StatusFilterRegexFmt : S::StatusFilterFmt, t.filter.c_str());
+    } else if (!t.archiveNote.empty()) {
+        right = t.archiveNote;
     } else if (t.hasSpace && t.diskBytes > 0) {
         right = Fmt(S::StatusFreeFmt, FormatSize(t.freeBytes).c_str(), FormatSize(t.diskBytes).c_str());
     }
-    if (fileOps_.Running() > 0) {
-        const int n = fileOps_.Running();
+    if (RunningOps() > 0) {
+        const int n = RunningOps();
         right = Fmt(n > 1 ? S::OpsRunningManyFmt : S::OpsRunningOneFmt, n) + (right.empty() ? L"" : L"   —   ") + right;
     }
     if (!flash_.empty()) {
@@ -3426,7 +3565,7 @@ void ExplorerWindow::UpdatePreview() {
     const auto idx = SelectedIndices(activePane_);
     const Tab& t = ActiveTab();
     HWND focus = GetFocus();
-    if (idx.size() == 1) {
+    if (idx.size() == 1 && t.archive.empty()) {
         const FileItem& it = t.viewItems[static_cast<size_t>(idx[0])];
         preview_.ShowPath(it.path, it.isDir);
     } else {
@@ -3546,7 +3685,7 @@ int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
     if (ImageList_GetImageCount(p.thumbList) > kMaxThumbImages) {
         ResetThumbs(paneIndex);  // caps memory on very large folders
     }
-    if (!item.isDir) {
+    if (!item.isDir && p.Cur().archive.empty()) {
         // The modification date is part of the key: a modified image is regenerated.
         const ULONGLONG stamp = (static_cast<ULONGLONG>(item.modified.dwHighDateTime) << 32) | item.modified.dwLowDateTime;
         std::wstring key = Lower(item.path) + L"|" + std::to_wstring(stamp);
@@ -3617,7 +3756,7 @@ void ExplorerWindow::OnSearchTextChanged() {
     Tab& t = ActiveTab();
     t.filter = WindowText(search_);
     KillTimer(hwnd_, kTimerSearch);
-    if (recursive_) {
+    if (recursive_ && t.archive.empty()) {  // inside an archive: filter only
         if (t.filter.empty()) {
             if (t.searchMode) {
                 ExitSearch(activePane_, t);
@@ -3642,7 +3781,7 @@ void ExplorerWindow::StartSearch(int paneIndex, Tab& tab, const std::wstring& qu
         ExitSearch(paneIndex, tab);
         return;
     }
-    if (tab.path.empty()) {
+    if (tab.path.empty() || !tab.archive.empty()) {
         return;
     }
     {
@@ -3985,7 +4124,10 @@ std::wstring ExplorerWindow::TreeItemPath(HTREEITEM item) const {
 
 // Selects the current folder in the tree by expanding its parents. Levels that are not
 // loaded yet are loaded in the background: the descent resumes on each answer (OnTreeChildren).
-void ExplorerWindow::SyncTreeToPath(const std::wstring& path) {
+void ExplorerWindow::SyncTreeToPath(const std::wstring& target) {
+    // The tree only shows real folders: inside an archive, the folder that holds it.
+    const Tab& shown = ActiveTab();
+    const std::wstring path = !shown.archive.empty() && EqualsPath(target, shown.path) ? ParentPath(shown.archive) : target;
     if (!treeVisible_) {
         treeSyncTarget_.clear();
         return;  // synchronized when the tree is shown again (avoids enumerating for nothing)
@@ -4049,10 +4191,14 @@ void ExplorerWindow::OpenSelection() {
         const FileItem it = t.viewItems[static_cast<size_t>(idx[0])];
         if (it.isDir) {
             Navigate(activePane_, it.path, true);
-        } else if (_wcsicmp(PathFindExtensionW(it.path.c_str()), L".lnk") == 0) {
+        } else if (t.archive.empty() && _wcsicmp(PathFindExtensionW(it.path.c_str()), L".lnk") == 0) {
             // Shortcut: its target (possibly on the network) is checked in the background; a folder
             // opens here, any other shortcut is launched normally.
             Navigate(activePane_, it.path, true);
+        } else if (!t.archive.empty()) {
+            OpenFromArchive(t, it.path);
+        } else if (IsArchiveName(it.path)) {
+            Navigate(activePane_, it.path, true);  // browsed like a folder if 7-Zip is installed
         } else {
             OpenPath(it.path, false);
         }
@@ -4069,8 +4215,16 @@ void ExplorerWindow::OpenSelection() {
         return;
     }
     const int pane = activePane_;
+    const std::uint64_t tabId = t.id;
+    const bool browse = !DetectTools().sevenZipDll.empty();
     for (const auto& it : items) {
+        int from = 0;
+        Tab* source = nullptr;
         if (it.isDir) {
+            NewTab(pane, it.path, false);
+        } else if (FindTab(tabId, &from, &source) && !source->archive.empty()) {
+            OpenFromArchive(*source, it.path);
+        } else if (browse && IsArchiveName(it.path)) {
             NewTab(pane, it.path, false);
         } else {
             OpenPath(it.path, false);
@@ -4079,6 +4233,9 @@ void ExplorerWindow::OpenSelection() {
 }
 
 void ExplorerWindow::RenameSelection() {
+    if (BlockedInArchive(ActiveTab())) {
+        return;
+    }
     const auto idx = SelectedIndices(activePane_);
     if (idx.size() != 1) {
         MessageBeep(MB_OK);
@@ -4096,7 +4253,7 @@ void ExplorerWindow::DeleteSelection(bool permanent) {
         return;
     }
     const auto paths = SelectedPaths(activePane_);
-    if (paths.empty()) {
+    if (paths.empty() || BlockedInArchive(ActiveTab())) {
         return;
     }
     StartDelete(paths, permanent);
@@ -4110,6 +4267,9 @@ void ExplorerWindow::CopySelection(bool cut) {
             paths.push_back(p);
         }
     } else {
+        if (BlockedInArchive(ActiveTab())) {
+            return;
+        }
         paths = SelectedPaths(activePane_);
     }
     if (!paths.empty()) {
@@ -4119,6 +4279,9 @@ void ExplorerWindow::CopySelection(bool cut) {
 
 void ExplorerWindow::Paste() {
     Tab& t = ActiveTab();
+    if (BlockedInArchive(t)) {
+        return;
+    }
     if (t.searchMode || t.path.empty()) {
         MessageBeep(MB_OK);
         return;
@@ -4128,6 +4291,9 @@ void ExplorerWindow::Paste() {
 
 void ExplorerWindow::NewFolder() {
     Tab& t = ActiveTab();
+    if (BlockedInArchive(t)) {
+        return;
+    }
     if (t.searchMode || t.path.empty()) {
         MessageBeep(MB_OK);
         return;
@@ -4158,6 +4324,13 @@ void ExplorerWindow::TransferToOtherPane(bool move) {
         MessageBeep(MB_OK);
         return;
     }
+    if (BlockedInArchive(dst) || (move && BlockedInArchive(ActiveTab()))) {
+        return;
+    }
+    if (!ActiveTab().archive.empty()) {
+        ExtractFromView(activePane_, dst.path);
+        return;
+    }
     FileOpRequest req;
     req.kind = move ? FileOpKind::Move : FileOpKind::Copy;
     req.sources = paths;
@@ -4167,7 +4340,7 @@ void ExplorerWindow::TransferToOtherPane(bool move) {
 
 void ExplorerWindow::BeginDrag(int paneIndex, bool /*rightButton*/) {
     const auto paths = SelectedPaths(paneIndex);
-    if (paths.empty()) {
+    if (paths.empty() || BlockedInArchive(panes_[paneIndex].Cur())) {
         return;
     }
     const Tab& t = panes_[paneIndex].Cur();
@@ -4194,6 +4367,10 @@ void ExplorerWindow::BeginDrag(int paneIndex, bool /*rightButton*/) {
 std::wstring ExplorerWindow::DropDirectory(int paneIndex, POINT screenPt) {
     Pane& p = panes_[paneIndex];
     const Tab& t = p.Cur();
+    if (!t.archive.empty()) {
+        SetDropHighlight(paneIndex, -1);
+        return {};  // read-only: the drop is refused
+    }
     POINT cp = screenPt;
     ScreenToClient(p.list, &cp);
     LVHITTESTINFO hit{};
@@ -4274,7 +4451,7 @@ bool ExplorerWindow::StartFileOp(FileOpRequest request) {
 
 void ExplorerWindow::UpdateOpsState() {
     // Windows warns the user instead of cutting a running copy short at shutdown.
-    if (fileOps_.Running() > 0) {
+    if (RunningOps() > 0) {
         ShutdownBlockReasonCreate(hwnd_, T(S::ShutdownReason));
     } else {
         ShutdownBlockReasonDestroy(hwnd_);
@@ -4344,7 +4521,7 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
         }
     }
     UpdateOpsState();
-    if (closeWhenIdle_ && fileOps_.Running() == 0) {
+    if (closeWhenIdle_ && RunningOps() == 0) {
         DestroyWindow(hwnd_);
     }
 }

@@ -93,7 +93,7 @@ jobs:
       - name: Package and compute checksums
         run: |
           ./ci/.github/scripts/package.ps1 -Tag $env:TAG -Exe src-tag/bin/Release/NativeExplorer.exe `
-            -License ci/LICENSE -Readme src-tag/README.md -OutDir dist
+            -License ci/LICENSE -Readme src-tag/README.md -Notices src-tag/THIRD-PARTY-NOTICES.md -OutDir dist
           Get-Content dist/SHA256SUMS.txt, dist/SHA512SUMS.txt
 
       - name: Publish the GitHub release

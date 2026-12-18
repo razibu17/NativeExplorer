@@ -3,7 +3,7 @@
 **Version 0.3.2**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
-It is written in plain Win32 / C++20 with no framework and no runtime dependencies.
+It is written in plain Win32 / C++20 with no framework and no runtime dependencies. If 7-Zip, WinRAR or Notepad++ is installed, it can use them.
 The user interface is available in **English (US)** and **French**; see [Language](#language).
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)
@@ -20,17 +20,18 @@ The user interface is available in **English (US)** and **French**; see [Languag
 5. [Search and filter syntax](#search-and-filter-syntax)
 6. [Undo (Ctrl+Z)](#undo-ctrlz)
 7. [Folder sizes and free space](#folder-sizes-and-free-space)
-8. [Language](#language)
-9. [Keyboard shortcuts](#keyboard-shortcuts)
-10. [Building](#building)
-11. [Running](#running)
-12. [Tests](#tests)
-13. [Project structure](#project-structure)
-14. [Settings](#settings)
-15. [Security notes](#security-notes)
-16. [Known limitations and roadmap](#known-limitations-and-roadmap)
-17. [Releasing](#releasing)
-18. [License](#license)
+8. [Archives](#archives)
+9. [Language](#language)
+10. [Keyboard shortcuts](#keyboard-shortcuts)
+11. [Building](#building)
+12. [Running](#running)
+13. [Tests](#tests)
+14. [Project structure](#project-structure)
+15. [Settings](#settings)
+16. [Security notes](#security-notes)
+17. [Known limitations and roadmap](#known-limitations-and-roadmap)
+18. [Releasing](#releasing)
+19. [License](#license)
 
 ---
 
@@ -38,7 +39,7 @@ The user interface is available in **English (US)** and **French**; see [Languag
 
 Ready-to-run builds are on the repository's **Releases** page. Each release has:
 - `NativeExplorer-vX.Y-x64.exe`: the application (single file, no installer);
-- `NativeExplorer-vX.Y-x64.zip`: the same executable with `LICENSE.txt` and `README.md`;
+- `NativeExplorer-vX.Y-x64.zip`: the same executable with `LICENSE.txt`, `README.md` and `THIRD-PARTY-NOTICES.md`;
 - `SHA256SUMS.txt` and `SHA512SUMS.txt`: checksums of both files, also listed in the release notes.
 
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
@@ -66,7 +67,8 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Background navigation** | Opening a folder, Back/Forward, restored tabs, shortcuts and the tree are checked and loaded on background threads. An unreachable network share never freezes the window. |
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
-| **Undo** | Ctrl+Z undoes the last copy, move, rename or Recycle Bin deletion. |
+| **Undo** | Ctrl+Z undoes the last copy, move, rename, Recycle Bin deletion, extraction or compression. |
+| **Archives** | With 7-Zip installed, `.zip`, `.7z`, `.rar`, `.gz`, `.tgz` and `.tar` files open like folders. Extract all or part of them, create `.zip` and `.7z`. Commands of 7-Zip and WinRAR are offered too. See [Archives](#archives). |
 | **Edit** | *Edit with Notepad++* and *Edit with Notepad* in the context menu. F4 uses Notepad++ when it is installed, otherwise Notepad. |
 | **File hashes** | SHA-256 and SHA-512 of one or more files, computed in the background in a separate window (*SHA-256 / SHA-512…* in the context menu). Results can be copied in `sha256sum` format. |
 | **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculate size" in the context menu). |
@@ -194,6 +196,7 @@ The last 20 operations can be undone. The *Edit* menu shows what Ctrl+Z will und
 | Copy / paste | The copies are moved **to the Recycle Bin**, after a confirmation. Nothing is permanently deleted. |
 | Move / cut-paste | The items are moved back to their original folder under their original names. A name conflict there shows the usual Windows dialog. |
 | Rename | The item is renamed back. |
+| Extract / compress | The extracted items, or the new archive, are moved **to the Recycle Bin**, after a confirmation. |
 | Delete to Recycle Bin | The items are restored from the Recycle Bin to where they were. The folder is recreated if it no longer exists. |
 | Permanent delete (Shift+Del) | **Not undoable.** |
 
@@ -213,6 +216,31 @@ Undo operations run in the background too.
 - Sizes are kept when the folder is refreshed, and are cancelled when you navigate away.
 - When folders are selected, the status bar's selection total includes their computed sizes.
 - The status bar's right side shows the free space of the current volume ("Free: … of …"). It is computed in the background together with the folder listing.
+
+---
+
+## Archives
+
+Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-Zip** (64-bit, https://www.7-zip.org). It does not ship this file. The commands of 7-Zip and WinRAR appear when these programs are installed.
+
+| Installed | Browse in the tab | Extract | Create |
+|---|---|---|---|
+| 7-Zip | yes | built in, or with 7-Zip | `.zip` and `.7z` built in, or the 7-Zip dialog |
+| WinRAR only | no | with WinRAR | `.rar` and `.zip`, or the WinRAR dialog |
+| both | yes | all of the above | all of the above |
+| neither | no | no | no |
+
+**Browsing.** Double-click an archive to open it like a folder. Its content has an ordinary address, such as `C:\Downloads\photos.zip\2026`, so tabs, history, sorting, views and the name filter work.
+- An archive is **read-only** here: rename, delete, paste, drag and drop, preview and recursive search are not available inside it. Right-click to extract, or press F6 to extract the selection to the other pane.
+- Opening a file extracts a read-only copy to a temporary folder, removed when the application exits. Save your changes elsewhere.
+- Up to 200,000 entries are shown. Without 7-Zip, archives open with their usual application.
+
+**Extracting** (*Archive* submenu of the context menu): *Extract here*, *Extract to "name\"*, *Extract to the other pane* and *Extract to…*.
+- Files first go to a hidden temporary folder in the destination, then are moved into place. Windows asks about every name conflict, so **nothing is overwritten silently**. A cancelled or failed extraction leaves nothing behind.
+- Password-protected archives are supported, including those with encrypted names. Passwords are never saved.
+- `.tar.gz` and `.tgz` are unpacked completely, in one step.
+
+**Compressing:** the new archive is named after the selected item, or after the folder when several items are selected, and never replaces an existing file. If a file cannot be read, no archive is created, rather than an incomplete one. Junctions and links to folders are left out.
 
 ---
 
@@ -254,7 +282,7 @@ Press **F1** in the app to see the same list.
 |---|---|
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+Z | Undo |
-| F6 / Shift+F6 | Copy / move to the other pane |
+| F6 / Shift+F6 | Copy / move to the other pane (F6 inside an archive: extract) |
 | F2 | Rename. As in Explorer, the name is selected without its extension. |
 | F4 | Edit the selected file(s) with Notepad++, or Notepad |
 | Del / Shift+Del | Recycle Bin / permanent delete |
@@ -309,13 +337,14 @@ NativeExplorer.exe /select,D:\a.txt  # opens the parent folder and selects the f
 
 ## Tests
 
-`tests\FileOpsTest.cpp` is an automated test suite. It runs the **real** file-operation code against real files:
+The `tests` folder holds three automated test suites. `FileOpsTest.cpp` runs the **real** file-operation code against real files:
 - copy, same-folder copy (automatic "- Copy" rename; Windows names it in its own language), move, Recycle Bin, and every undo path
 - SHA-256 checks of every file before and after each step
 - name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
 - the interface string table (both languages present, matching format specifiers, size formatting)
 - folder-size computation and cancellation
-- SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting (`tests\ToolsTest.cpp`)
+- SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting (`ToolsTest.cpp`)
+- archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. This needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
 - the "move into the same folder" and "copy a folder into itself" guards
 
 ```powershell
@@ -347,6 +376,8 @@ src/
   Lang.*, Strings.inc interface language (English / French) and the string table
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
+  Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
+  ArchiveJobs.*       background extraction and compression, progress and password windows
   Hash.*              SHA-256 / SHA-512 (Windows CNG) and the results window
   Dialogs.*           helpers shared by the secondary windows
   Theme.*             light/dark palettes, dark-mode helpers, dark menu bar
@@ -355,7 +386,11 @@ src/
 tests/
   FileOpsTest.cpp     automated file-operation test suite
   ToolsTest.cpp       hashes, argument quoting, starting an editor
-  run-tests.ps1       builds and runs both suites
+  ArchiveTest.cpp     archives
+  run-tests.ps1       builds and runs the three suites
+third_party/
+  bit7z/              bit7z 4.1.0 source code (MPL-2.0)
+  7zip/               interface headers of 7-Zip (LGPL)
 ```
 
 Background work never touches the UI from another thread. Directory listing, search, thumbnails, folder sizes, the drive list and file operations all run on worker threads and post their results to the window (`WM_APP + n` messages, see `resource.h`). Results that arrive after you have navigated away are discarded using per-tab generation counters and tab ids.
@@ -378,12 +413,15 @@ Delete the key to reset everything.
 - **Binary mitigations:** DEP (NX), ASLR with high-entropy addresses, Control Flow Guard (`/guard:cf`), CET shadow-stack compatibility (`/CETCOMPAT`), `/GS` and `/sdl`. Check them with `dumpbin /headers /loadconfig NativeExplorer.exe`.
 - **DLL loading (no DLL planting):** DLLs are searched in System32 only, never in the executable's folder (for example `Downloads`) or the current directory.
   - The first thing the process does is call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, `SetDllDirectory("")` and safe `SearchPath` mode.
-  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
+  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
   - The image is linked with `/DEPENDENTLOADFLAG:0x800`, so the loader resolves its remaining static imports from System32.
 - **Image-load policy:** the process refuses DLLs from network shares and DLLs written by low-integrity processes, and prefers System32 images (`ProcessImageLoadPolicy`). It also terminates on heap corruption.
 - **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the process (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
-- **Mark-of-the-Web:** files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
+- **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
+- **External programs** (7-Zip, WinRAR, Notepad++, Notepad) are located through `HKEY_LOCAL_MACHINE`, `Program Files` and System32 only, never through `PATH` or per-user settings, and started by absolute path without a command interpreter.
+- **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date:** it reads the archives inside Native Explorer's process, so a flaw in it would affect this program as well.
+- **Hostile archives:** entries with `..`, an absolute path, a drive letter or a name that Windows cannot hold are left out and reported, as are symbolic and hard links. When 7-Zip or WinRAR does the extraction, their own protections apply.
 - **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
 - **Renaming** rejects names containing path separators or reserved characters, so a rename can never move a file somewhere else.
 
@@ -394,13 +432,14 @@ Delete the key to reset everything.
 **Known limitations**
 - Drag-and-drop operations are performed by the Windows Shell and are not recorded for Ctrl+Z.
 - A permanent delete (Shift+Del) cannot be undone. That is by design.
+- Archives cannot be modified in place, and archives that 7-Zip or WinRAR creates from its own dialog are not recorded for Ctrl+Z.
 
 **Ideas for future versions**
 - "Copy with verification": compare SHA-256 hashes after copying, for backups.
 - Jump to the nearest existing parent when the current folder disappears (USB drive removed).
 - Remember the last folder per drive and per pane.
 - Swap panes (Ctrl+U), open the same folder in the other pane, compare and synchronize folders.
-- Batch rename, create/extract ZIP, reopen a closed tab (Ctrl+Shift+T).
+- Batch rename, reopen a closed tab (Ctrl+Shift+T).
 - Breadcrumb address bar, editable favorites, recent folders.
 - More columns (created date, attributes, image dimensions), with column widths and sort order saved per folder.
 - Raise the warning level to `/W4` + `/analyze`, and add unit tests for the path helpers in `Common.h`.
@@ -426,4 +465,4 @@ To (re)build the release of an existing tag: `gh workflow run release.yml -f tag
 
 ## License
 
-Native Explorer is released under the [MIT License](LICENSE).
+Native Explorer is released under the [MIT License](LICENSE). It contains bit7z (MPL-2.0) and uses interface headers of 7-Zip (LGPL): see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

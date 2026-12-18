@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ArchiveJobs.h"
 #include "Common.h"
 #include "DragDrop.h"
 #include "FileOps.h"
@@ -32,6 +33,7 @@ struct SelState {
 struct Tab {
     std::uint64_t id = 0;
     std::wstring path;
+    std::wstring archive;  // the archive file, if path is a location inside an archive (read-only)
     std::vector<std::wstring> history;
     size_t historyIndex = 0;
     std::vector<FileItem> allItems;
@@ -45,6 +47,11 @@ struct Tab {
     bool loading = false;
     bool stale = false;     // the folder changed while the tab was not displayed
     DWORD error = 0;
+
+    // Archive being listed (cancelled by a newer request), and what to say about its content.
+    std::shared_ptr<ArcProgress> listing;
+    std::wstring archiveNote;
+    bool passwordRefused = false;  // the prompt was cancelled: automatic refreshes do not ask again
 
     bool searchMode = false;
     bool searching = false;
@@ -191,7 +198,7 @@ private:
     void StartNavJob(Tab& tab, std::vector<std::wstring> candidates, bool history, bool addHistory,
                      const std::wstring& selectPath, NavFileMode fileMode);
     void OnNavResolved(LPARAM lParam);
-    void CommitNavigation(int paneIndex, Tab& tab, const std::wstring& full, bool addHistory,
+    void CommitNavigation(int paneIndex, Tab& tab, const std::wstring& full, const std::wstring& archive, bool addHistory,
                           const std::wstring& selectPath);
     void NavigationFailed(int paneIndex, Tab& tab, const std::wstring& path, DWORD error);
     void GoBack();
@@ -199,7 +206,7 @@ private:
     void GoUp();
     void Refresh(int paneIndex, Tab& tab);
     void RefreshAll();
-    void BeginEnum(int paneIndex, Tab& tab);
+    void BeginEnum(int paneIndex, Tab& tab, const std::wstring& password = {});
     void OnEnumDone(LPARAM lParam);
     void UpdateChrome();
     void UpdateAddress();
@@ -280,6 +287,19 @@ private:
     void RunToolCommand(int paneIndex, UINT command);
     void EditFiles(const std::vector<std::wstring>& files, bool preferPlus);
     void HashFiles(std::vector<std::wstring> files);
+
+    // Archives (ExplorerTools.cpp)
+    bool BlockedInArchive(const Tab& tab);  // tells the user that the command does not work there
+    ContextMenuExtra ArchiveMenu(int paneIndex) const;
+    void ShowInsideArchiveMenu(int paneIndex, POINT screenPt);
+    void ExtractSelected(int paneIndex, ArcTool tool, bool ownFolder, const std::wstring& destDir);
+    void ExtractFromView(int paneIndex, const std::wstring& destDir);
+    void CompressSelected(int paneIndex, ArcTool tool, const wchar_t* extension, bool dialog);
+    void OpenFromArchive(const Tab& tab, const std::wstring& path);
+    bool StartArchive(ArcJobRequest request);
+    void OnArchiveDone(LPARAM lParam);
+    std::wstring PickFolder(const std::wstring& start);
+    int RunningOps() const { return fileOps_.Running() + archiveJobs_; }
 
     // Drives
     void RefreshDrives();
@@ -382,6 +402,8 @@ private:
 
     // Background file operations
     FileOpManager fileOps_;
+    int archiveJobs_ = 0;
+    bool passwordPrompt_ = false;  // a password prompt for a list is open
     bool closeWhenIdle_ = false;
     std::deque<UndoRecord> undo_;
 

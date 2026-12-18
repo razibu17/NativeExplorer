@@ -7,6 +7,7 @@
 
 #include <clocale>
 #include <iterator>
+#include <share.h>
 
 static void TestHashes(const std::wstring& base) {
     wprintf(L"[Hashes]\n");
@@ -87,8 +88,8 @@ static void TestEditor(const std::wstring& base) {
         std::vector<std::wstring> seen;
         for (int i = 0; i < 100; ++i) {
             seen.clear();
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, echo.c_str(), L"r, ccs=UTF-16LE") == 0 && f) {
+            // Shared: an exclusive open would make the writers fail.
+            if (FILE* f = _wfsopen(echo.c_str(), L"r, ccs=UTF-16LE", _SH_DENYNO)) {
                 static wchar_t line[4096];
                 while (fgetws(line, 4096, f)) {
                     seen.push_back(std::wstring(line, wcscspn(line, L"\n")));

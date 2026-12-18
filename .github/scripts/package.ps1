@@ -1,4 +1,4 @@
-# Packages a release: renamed exe, zip (exe + LICENSE + README), SHA256SUMS.txt, SHA512SUMS.txt
+# Packages a release: renamed exe, zip (exe + LICENSE + README + third-party notices), SHA256SUMS.txt, SHA512SUMS.txt
 # (sha256sum format: "<hash>  <file>") and release-notes.md with the checksums.
 # Used by .github/workflows/release.yml; can also be run locally.
 param(
@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [string]$Exe,      # built NativeExplorer.exe
     [Parameter(Mandatory)] [string]$License,  # LICENSE file
     [Parameter(Mandatory)] [string]$Readme,   # README.md file
-    [Parameter(Mandatory)] [string]$OutDir
+    [Parameter(Mandatory)] [string]$OutDir,
+    [string]$Notices                          # THIRD-PARTY-NOTICES.md (tags before v0.4 have none)
 )
 $ErrorActionPreference = 'Stop'
 
@@ -25,6 +26,8 @@ try {
     Copy-Item $Exe (Join-Path $staging 'NativeExplorer.exe')
     Copy-Item $License (Join-Path $staging 'LICENSE.txt')
     Copy-Item $Readme (Join-Path $staging 'README.md')
+    $notice = $Notices -and (Test-Path $Notices)
+    if ($notice) { Copy-Item $Notices (Join-Path $staging 'THIRD-PARTY-NOTICES.md') }
     Compress-Archive -Path (Join-Path $staging '*') -DestinationPath (Join-Path $OutDir "$base.zip")
 } finally {
     Remove-Item -Recurse -Force $staging
@@ -44,7 +47,8 @@ foreach ($alg in 'SHA256', 'SHA512') {
 
 $version = $Tag.TrimStart('v')
 $notes = @"
-Native Explorer $version for Windows 10/11 x64. Single executable, no installer, no dependencies.
+Native Explorer $version for Windows 10/11 x64. Single executable, no installer.
+$(if ($notice) { "Browsing archives needs an installed 7-Zip. Contains bit7z (MPL-2.0); its source code is in ``third_party/bit7z`` of this repository." })
 
 Built by GitHub Actions from tag ``$Tag``.
 
@@ -53,7 +57,7 @@ Built by GitHub Actions from tag ``$Tag``.
 | File | Contents |
 |---|---|
 | ``$base.exe`` | the application |
-| ``$base.zip`` | the application, ``LICENSE.txt`` and ``README.md`` |
+| ``$base.zip`` | the application, ``LICENSE.txt``, ``README.md``$(if ($notice) { " and ``THIRD-PARTY-NOTICES.md``" }) |
 | ``SHA256SUMS.txt``, ``SHA512SUMS.txt`` | checksums of the two files above |
 
 ## Checksums

@@ -101,6 +101,15 @@
 #define IDM_HASH                2249
 #define IDR_MAINMENU_FR         4
 
+// Dialogs (texts are set by the code, in the GUI language)
+#define IDD_ARCHIVE_JOB         300
+#define IDD_PASSWORD            301
+#define IDC_JOB_TEXT            310
+#define IDC_JOB_BAR             311
+#define IDC_PWD_TEXT            312
+#define IDC_PWD_WRONG           313
+#define IDC_PWD_EDIT            314
+
 #define WM_ENUM_DONE            (WM_APP + 1)
 #define WM_SEARCH_CHUNK         (WM_APP + 2)
 #define WM_SEARCH_DONE          (WM_APP + 3)
@@ -111,3 +120,4 @@
 #define WM_DRIVES_DONE          (WM_APP + 8)
 #define WM_NAV_RESOLVED         (WM_APP + 9)
 #define WM_TREE_CHILDREN        (WM_APP + 10)
+#define WM_ARCHIVE_DONE         (WM_APP + 11)

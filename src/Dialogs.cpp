@@ -27,7 +27,7 @@ void ThemeDialog(HWND hwnd, const Palette& pal) {
 }
 
 LRESULT DialogColors(UINT msg, WPARAM wParam, const Palette& pal) {
-    if (msg != WM_CTLCOLORSTATIC && msg != WM_CTLCOLOREDIT && msg != WM_CTLCOLORBTN) {
+    if (msg != WM_CTLCOLORDLG && msg != WM_CTLCOLORSTATIC && msg != WM_CTLCOLOREDIT && msg != WM_CTLCOLORBTN) {
         return 0;
     }
     const COLORREF back = msg == WM_CTLCOLOREDIT ? pal.edit : pal.chrome;

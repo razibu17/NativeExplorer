@@ -90,9 +90,9 @@ std::wstring GetTypeName(const std::wstring& path, bool isDir, DWORD attributes)
     return sfi.szTypeName;
 }
 
-void FillShellInfo(FileItem& item) {
+void FillShellInfo(FileItem& item, bool onDisk) {
     std::wstring key = item.isDir ? L"<dir>" : Lower(PathFindExtensionW(item.name.c_str()));
-    const bool perFile = !item.isDir && NeedsPerFileIcon(key);
+    const bool perFile = !item.isDir && onDisk && NeedsPerFileIcon(key);
 
     bool found = false;
     AcquireSRWLockShared(&g_cacheLock);
