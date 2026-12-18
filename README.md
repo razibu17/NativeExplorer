@@ -240,6 +240,8 @@ Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-
 - Password-protected archives are supported, including those with encrypted names. Passwords are never saved.
 - `.tar.gz` and `.tgz` are unpacked completely, in one step.
 
+**Keeping 7-Zip up to date.** The first time you use an archive, Native Explorer asks whether it may check once a week that your 7-Zip is the latest version. If you accept, it tells you when a newer version exists and can open the 7-Zip website. It never downloads or installs anything. Without a network connection the check is skipped. *? → Check for 7-Zip updates weekly* changes this choice; turning it on checks at once.
+
 **Compressing:** the new archive is named after the selected item, or after the folder when several items are selected, and never replaces an existing file. If a file cannot be read, no archive is created, rather than an incomplete one. Junctions and links to folders are left out.
 
 ---
@@ -343,7 +345,7 @@ The `tests` folder holds three automated test suites. `FileOpsTest.cpp` runs the
 - name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
 - the interface string table (both languages present, matching format specifiers, size formatting)
 - folder-size computation and cancellation
-- SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting (`ToolsTest.cpp`)
+- SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting, 7-Zip version check without network access (`ToolsTest.cpp`)
 - archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. This needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
 - the "move into the same folder" and "copy a folder into itself" guards
 
@@ -378,6 +380,7 @@ src/
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
   Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
   ArchiveJobs.*       background extraction and compression, progress and password windows
+  UpdateCheck.*       weekly check for a newer 7-Zip
   Hash.*              SHA-256 / SHA-512 (Windows CNG) and the results window
   Dialogs.*           helpers shared by the secondary windows
   Theme.*             light/dark palettes, dark-mode helpers, dark menu bar
@@ -403,6 +406,7 @@ Settings are stored per user in `HKEY_CURRENT_USER\Software\NativeExplorer`:
 - theme, language, dual pane, tree, preview, hidden files, recursive search, regex mode
 - default view, text size and splitter positions
 - open tabs and window placement
+- weekly 7-Zip check: your choice, the dates of the last check and the last version announced
 
 Delete the key to reset everything.
 
@@ -413,7 +417,7 @@ Delete the key to reset everything.
 - **Binary mitigations:** DEP (NX), ASLR with high-entropy addresses, Control Flow Guard (`/guard:cf`), CET shadow-stack compatibility (`/CETCOMPAT`), `/GS` and `/sdl`. Check them with `dumpbin /headers /loadconfig NativeExplorer.exe`.
 - **DLL loading (no DLL planting):** DLLs are searched in System32 only, never in the executable's folder (for example `Downloads`) or the current directory.
   - The first thing the process does is call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, `SetDllDirectory("")` and safe `SearchPath` mode.
-  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
+  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`, `winhttp`, `version`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
   - The image is linked with `/DEPENDENTLOADFLAG:0x800`, so the loader resolves its remaining static imports from System32.
 - **Image-load policy:** the process refuses DLLs from network shares and DLLs written by low-integrity processes, and prefers System32 images (`ProcessImageLoadPolicy`). It also terminates on heap corruption.
 - **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the process (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
@@ -421,6 +425,7 @@ Delete the key to reset everything.
 - **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
 - **External programs** (7-Zip, WinRAR, Notepad++, Notepad) are located through `HKEY_LOCAL_MACHINE`, `Program Files` and System32 only, never through `PATH` or per-user settings, and started by absolute path without a command interpreter.
 - **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date:** it reads the archives inside Native Explorer's process, so a flaw in it would affect this program as well.
+- **Internet access:** the only connection that the program makes by itself is the weekly 7-Zip check, off until you accept it. It is one HTTPS request to `github.com/ip7z/7zip` without cookies, credentials or any information about you or your files. GitHub sees your IP address. Only a version number is read from the answer.
 - **Hostile archives:** entries with `..`, an absolute path, a drive letter or a name that Windows cannot hold are left out and reported, as are symbolic and hard links. When 7-Zip or WinRAR does the extraction, their own protections apply.
 - **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
 - **Renaming** rejects names containing path separators or reserved characters, so a rename can never move a file somewhere else.

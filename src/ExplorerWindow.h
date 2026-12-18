@@ -122,6 +122,18 @@ struct Pane {
     Tab& Cur() { return *tabList[static_cast<size_t>(active)]; }
 };
 
+inline constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
+
+// Weekly check of the 7-Zip version: value of the SevenZipCheck setting (0 = the user was not asked yet)...
+inline constexpr DWORD kCheckOn = 1;
+inline constexpr DWORD kCheckOff = 2;
+// ...and wParam of WM_7ZIP_CHECK.
+inline constexpr WPARAM kArchiveUsed = 0;
+inline constexpr WPARAM kCheckAutomatic = 1;  // result, lParam: latest version or 0
+inline constexpr WPARAM kCheckManual = 2;     // same, the user asked for it
+
+DWORD ReadSetting(const wchar_t* name);  // 0 if missing
+
 class ExplorerWindow : public IFileDropHost {
 public:
     static bool RegisterClassOnce(HINSTANCE instance);
@@ -298,6 +310,10 @@ private:
     void OpenFromArchive(const Tab& tab, const std::wstring& path);
     bool StartArchive(ArcJobRequest request);
     void OnArchiveDone(LPARAM lParam);
+    void OnArchiveUsed();                          // asks for permission, or starts the weekly check if it is due
+    void ToggleSevenZipCheck();
+    void StartSevenZipCheck(bool manual);
+    void OnSevenZipCheck(bool manual, DWORD latest);  // latest = 0: the check failed
     std::wstring PickFolder(const std::wstring& start);
     int RunningOps() const { return fileOps_.Running() + archiveJobs_; }
 
@@ -403,6 +419,7 @@ private:
     // Background file operations
     FileOpManager fileOps_;
     int archiveJobs_ = 0;
+    bool sevenZipChecked_ = false;  // question asked or check considered in this session
     bool passwordPrompt_ = false;  // a password prompt for a list is open
     bool closeWhenIdle_ = false;
     std::deque<UndoRecord> undo_;

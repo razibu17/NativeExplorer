@@ -19,7 +19,7 @@ $opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /Od /MP /DFILEOPS_TEST /I`"$src`""
 $libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib"
 $programs = [ordered]@{
     FileOpsTest = 'FileOps.cpp', 'ShellOps.cpp', 'Lang.cpp'
-    ToolsTest   = 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
+    ToolsTest   = 'Tools.cpp', 'UpdateCheck.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
     ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
 }
 $builds = foreach ($name in $programs.Keys) {

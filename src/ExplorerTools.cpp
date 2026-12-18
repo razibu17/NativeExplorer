@@ -3,6 +3,9 @@
 
 #include "Hash.h"
 #include "Tools.h"
+#include "UpdateCheck.h"
+
+#include <process.h>
 
 namespace {
 
@@ -446,7 +449,133 @@ void ExplorerWindow::OnArchiveDone(LPARAM lParam) {
     if (!r->message.empty()) {
         MessageBoxW(hwnd_, r->message.c_str(), L"Native Explorer", MB_ICONWARNING | MB_OK);
     }
+    if (r->request.tool == ArcTool::BuiltIn && !r->cancelled && r->message.empty()) {
+        PostMessageW(hwnd_, WM_7ZIP_CHECK, kArchiveUsed, 0);
+    }
     if (closeWhenIdle_ && RunningOps() == 0) {
         DestroyWindow(hwnd_);
+    }
+}
+
+// --- Weekly check of the 7-Zip version ---------------------------------------------------------
+
+DWORD ReadSetting(const wchar_t* name) {
+    DWORD v = 0;
+    DWORD size = sizeof(v);
+    RegGetValueW(HKEY_CURRENT_USER, kRegKey, name, RRF_RT_REG_DWORD, nullptr, &v, &size);
+    return v;
+}
+
+// Written at once, not when the window closes: another window must see it.
+static void WriteSetting(const wchar_t* name, DWORD v) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, kRegKey, name, REG_DWORD, &v, sizeof(v));
+}
+
+static DWORD Now() {
+    return static_cast<DWORD>(_time64(nullptr));
+}
+
+void ExplorerWindow::OnArchiveUsed() {
+    // Not over another dialog, nor while the window is closing: the next archive will do.
+    if (sevenZipChecked_ || closeWhenIdle_ || !IsWindowEnabled(hwnd_) || DetectTools().sevenZipDll.empty()) {
+        return;
+    }
+    sevenZipChecked_ = true;
+    const DWORD choice = ReadSetting(L"SevenZipCheck");
+    if (choice == kCheckOn) {
+        if (IsCheckDue(Now(), ReadSetting(L"SevenZipLastCheck"), ReadSetting(L"SevenZipLastAttempt"))) {
+            StartSevenZipCheck(false);
+        }
+    } else if (choice != kCheckOff) {
+        const bool yes = MessageBoxW(hwnd_, T(S::ZipCheckAsk), L"Native Explorer", MB_ICONQUESTION | MB_YESNO) == IDYES;
+        WriteSetting(L"SevenZipCheck", yes ? kCheckOn : kCheckOff);
+        UpdateMenuChecks();
+        if (yes) {
+            StartSevenZipCheck(true);
+        }
+    }
+}
+
+void ExplorerWindow::ToggleSevenZipCheck() {
+    const bool on = ReadSetting(L"SevenZipCheck") != kCheckOn;
+    WriteSetting(L"SevenZipCheck", on ? kCheckOn : kCheckOff);
+    sevenZipChecked_ = true;
+    UpdateMenuChecks();
+    if (on) {
+        StartSevenZipCheck(true);
+    }
+}
+
+namespace {
+
+struct SevenZipCheckJob {
+    HWND hwnd;
+    bool manual;
+};
+
+unsigned __stdcall SevenZipCheckThread(void* arg) {
+    const std::unique_ptr<SevenZipCheckJob> job(static_cast<SevenZipCheckJob*>(arg));
+    const DWORD latest = LatestSevenZip();
+    PostMessageW(job->hwnd, WM_7ZIP_CHECK, job->manual ? kCheckManual : kCheckAutomatic, static_cast<LPARAM>(latest));
+    return 0;
+}
+
+}  // namespace
+
+void ExplorerWindow::StartSevenZipCheck(bool manual) {
+    if (DetectTools().sevenZipDll.empty()) {
+        FlashStatus(T(S::ArcNeeds7Zip));
+        return;
+    }
+    WriteSetting(L"SevenZipLastAttempt", Now());
+    auto job = std::make_unique<SevenZipCheckJob>(hwnd_, manual);
+    const uintptr_t th = _beginthreadex(nullptr, 0, SevenZipCheckThread, job.get(), 0, nullptr);
+    if (!th) {
+        return;
+    }
+    job.release();
+    CloseHandle(reinterpret_cast<HANDLE>(th));  // never waited for: closing the application is not delayed
+    if (manual) {
+        FlashStatus(T(S::ZipCheckRunning));
+    }
+}
+
+void ExplorerWindow::OnSevenZipCheck(bool manual, DWORD latest) {
+    const DWORD installed = InstalledVersion(DetectTools().sevenZipDll);
+    if (!latest || !installed) {
+        if (manual) {
+            FlashStatus(T(S::ZipCheckFailed));
+        }
+        return;
+    }
+    WriteSetting(L"SevenZipLastCheck", Now());
+    if (installed >= latest) {
+        if (manual) {
+            FlashStatus(Fmt(S::ZipCheckOkFmt, VersionText(installed).c_str()));
+        }
+        return;
+    }
+    const std::wstring text = Fmt(S::ZipCheckOldFmt, VersionText(latest).c_str(), VersionText(installed).c_str());
+    FlashStatus(text);
+    // One message per version, unless the user has just asked. Never over another dialog.
+    if (closeWhenIdle_ || !IsWindowEnabled(hwnd_) || (!manual && ReadSetting(L"SevenZipAnnounced") == latest)) {
+        return;
+    }
+    WriteSetting(L"SevenZipAnnounced", latest);
+    const TASKDIALOG_BUTTON buttons[] = {{IDYES, T(S::ZipCheckOpen)}, {IDCANCEL, T(S::ZipCheckLater)}};
+    TASKDIALOGCONFIG dialog{};
+    dialog.cbSize = sizeof(dialog);
+    dialog.hwndParent = hwnd_;
+    dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    dialog.pszWindowTitle = L"Native Explorer";
+    dialog.pszMainIcon = TD_INFORMATION_ICON;
+    dialog.pszMainInstruction = text.c_str();
+    dialog.pszContent = T(S::ZipCheckOldDetail);
+    dialog.cButtons = static_cast<UINT>(std::size(buttons));
+    dialog.pButtons = buttons;
+    dialog.nDefaultButton = IDYES;
+    int pressed = 0;
+    if (SUCCEEDED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr)) && pressed == IDYES) {
+        ShellExecuteW(hwnd_, L"open", L"https://www.7-zip.org/download.html", nullptr, nullptr, SW_SHOWNORMAL);
     }
 }

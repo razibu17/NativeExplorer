@@ -11,7 +11,6 @@
 namespace {
 
 constexpr wchar_t kClassName[] = L"NativeExplorerWnd";
-constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
 
 constexpr int kColName = 0;
 constexpr int kColDate = 1;
@@ -1089,6 +1088,13 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_ARCHIVE_DONE:
         OnArchiveDone(lParam);
         return 0;
+    case WM_7ZIP_CHECK:
+        if (wParam == kArchiveUsed) {
+            OnArchiveUsed();
+        } else {
+            OnSevenZipCheck(wParam == kCheckManual, static_cast<DWORD>(lParam));
+        }
+        return 0;
     case WM_DIRSIZE_DONE:
         OnDirSizeDone(lParam);
         return 0;
@@ -1588,6 +1594,9 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
     }
     case IDM_TOGGLE_REGEX:
         SetRegex(!regex_);
+        break;
+    case IDM_CHECK_7ZIP:
+        ToggleSevenZipCheck();
         break;
     case IDM_HELP_SHORTCUTS:
     case IDM_HELP_SEARCH:
@@ -2488,6 +2497,8 @@ void ExplorerWindow::UpdateMenuChecks() {
         CheckMenuItem(m, static_cast<UINT>(IDM_THEME_SYSTEM + i),
                       MF_BYCOMMAND | (static_cast<int>(themeMode_) == i ? MF_CHECKED : MF_UNCHECKED));
     }
+    CheckMenuItem(m, IDM_CHECK_7ZIP,
+                  MF_BYCOMMAND | (ReadSetting(L"SevenZipCheck") == kCheckOn ? MF_CHECKED : MF_UNCHECKED));
     const bool canPaste = IsClipboardFormatAvailable(CF_HDROP) && !ActiveTab().searchMode;
     EnableMenuItem(m, IDM_PASTE, MF_BYCOMMAND | (canPaste ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_COPY_OTHER, MF_BYCOMMAND | (dual_ ? MF_ENABLED : MF_GRAYED));
@@ -3091,6 +3102,9 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     if (displayed && paneIndex == activePane_) {
         UpdateStatus();
         SetTimer(hwnd_, kTimerSelection, 60, nullptr);
+    }
+    if (!t->archive.empty() && t->error == 0) {
+        PostMessageW(hwnd_, WM_7ZIP_CHECK, kArchiveUsed, 0);
     }
     if (t->error == ArcErrorCode(ArcStatus::Password) && displayed && !passwordPrompt_ && !t->passwordRefused) {
         // The names themselves are encrypted.

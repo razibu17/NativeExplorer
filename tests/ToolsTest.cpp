@@ -4,6 +4,7 @@
 #include "ShellOps.h"
 #include "TestUtil.h"
 #include "Tools.h"
+#include "UpdateCheck.h"
 
 #include <clocale>
 #include <iterator>
@@ -132,6 +133,37 @@ static int EchoArguments(const wchar_t* file, int argc, wchar_t** argv) {
     return 0;
 }
 
+static void TestUpdateCheck() {  // no network access here
+    wprintf(L"[7-Zip version check]\n");
+    const std::wstring base = L"https://github.com/ip7z/7zip/releases/tag/";
+    CHECK(ParseReleaseTag(base + L"26.06") == PackVersion(26, 6), L"release address read");
+    bool refused = true;
+    for (const std::wstring& bad :
+         {std::wstring(), base, base + L"26", base + L"26.", base + L".06", base + L"26.06/", base + L"26.06 beta",
+          base + L"v26.06", base + L"-1.06", base + L"99999.01", base + L"26.99999999999", base + L"26.06?x=1",
+          std::wstring(L"http://github.com/ip7z/7zip/releases/tag/26.06"),
+          std::wstring(L"https://github.com.example.org/ip7z/7zip/releases/tag/26.06"),
+          std::wstring(L"https://github.com/other/7zip/releases/tag/26.06"), std::wstring(L"26.06")}) {
+        refused = refused && ParseReleaseTag(bad) == 0;
+    }
+    CHECK(refused, L"any other address refused");
+    CHECK(PackVersion(9, 20) < PackVersion(26, 6) && ParseReleaseTag(base + L"26.6") == PackVersion(26, 6) &&
+              PackVersion(26, 10) > PackVersion(26, 6),
+          L"versions compared as numbers");
+    CHECK(VersionText(PackVersion(26, 6)) == L"26.06" && VersionText(PackVersion(9, 20)) == L"9.20", L"version text");
+    constexpr DWORD day = 24 * 60 * 60;
+    constexpr DWORD now = 1'800'000'000;
+    CHECK(IsCheckDue(now, 0, 0), L"due when never done");
+    CHECK(!IsCheckDue(now, now - 6 * day, now - 6 * day) && IsCheckDue(now, now - 7 * day, now - 7 * day),
+          L"once every 7 days");
+    CHECK(!IsCheckDue(now, now - 30 * day, now - day + 1) && IsCheckDue(now, now - 30 * day, now - day),
+          L"24 hours after a failure");
+    CHECK(IsCheckDue(now, now + day, now + day), L"clock set back: due");
+    const std::wstring dll = DetectTools().sevenZipDll;
+    CHECK(dll.empty() || InstalledVersion(dll) >= PackVersion(9, 0), L"version of the installed 7-Zip");
+    CHECK(InstalledVersion(L"C:\\missing.dll") == 0, L"missing file: no version");
+}
+
 int wmain(int argc, wchar_t** argv) {
     wchar_t echo[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"NE_ECHO", echo, MAX_PATH)) {
@@ -148,6 +180,7 @@ int wmain(int argc, wchar_t** argv) {
     TestHashes(base);
     TestQuoting();
     TestTools();
+    TestUpdateCheck();
     TestEditor(base);
     wprintf(L"\n%s (%d failure(s))\n", g_fail ? L"FAILED" : L"PASSED", g_fail);
     OleUninitialize();

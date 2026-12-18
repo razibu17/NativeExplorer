@@ -99,6 +99,7 @@
 #define IDM_TEXT_SMALLER        2247
 #define IDM_EDIT_FILE           2248
 #define IDM_HASH                2249
+#define IDM_CHECK_7ZIP          2250
 #define IDR_MAINMENU_FR         4
 
 // Dialogs (texts are set by the code, in the GUI language)
@@ -121,3 +122,4 @@
 #define WM_NAV_RESOLVED         (WM_APP + 9)
 #define WM_TREE_CHILDREN        (WM_APP + 10)
 #define WM_ARCHIVE_DONE         (WM_APP + 11)
+#define WM_7ZIP_CHECK           (WM_APP + 12)
