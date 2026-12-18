@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.3.2**
+**Version 0.4**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies. If 7-Zip, WinRAR or Notepad++ is installed, it can use them.
@@ -45,8 +45,8 @@ Ready-to-run builds are on the repository's **Releases** page. Each release has:
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
 
 ```powershell
-Get-FileHash .\NativeExplorer-v0.3.2-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-Get-FileHash .\NativeExplorer-v0.3.2-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+Get-FileHash .\NativeExplorer-v0.4-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.4-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
 ```
 
 The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
@@ -451,7 +451,7 @@ Delete the key to reset everything.
 Releases are built and published by GitHub Actions (`.github/workflows/release.yml`):
 
 1. Set the new version in `src/resource.h` (`APP_VERSION_MAJOR`, `APP_VERSION_MINOR`, `APP_VERSION_PATCH`, `APP_VERSION_STR`, `APP_VERSION_WSTR`) and at the top of this README, then commit.
-2. Tag and push: `git tag -a v0.4 -m "Native Explorer 0.4"` then `git push origin main v0.4`.
+2. Tag and push: `git tag -a v0.5 -m "Native Explorer 0.5"` then `git push origin main v0.5`.
 
 The workflow then:
 - checks that the tag matches `APP_VERSION_STR` (it stops otherwise);
