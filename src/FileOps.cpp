@@ -21,6 +21,23 @@ std::wstring LowerKey(const std::wstring& path) {
     return s;
 }
 
+// Long form of an existing path ("C:\PROGRA~1" -> "C:\Program Files"); the path itself otherwise.
+// The copy engine reports long paths: a source given with 8.3 components (e.g. %TEMP% on
+// some machines) must still be recognized, or its undo record would be lost.
+std::wstring LongPath(const std::wstring& path) {
+    const DWORD n = GetLongPathNameW(path.c_str(), nullptr, 0);
+    if (n == 0) {
+        return path;
+    }
+    std::wstring out(n, L'\0');
+    const DWORD m = GetLongPathNameW(path.c_str(), out.data(), n);
+    if (m == 0 || m >= n) {
+        return path;
+    }
+    out.resize(m);
+    return out;
+}
+
 std::wstring ItemPath(IShellItem* item) {
     if (!item) {
         return {};
@@ -65,6 +82,7 @@ public:
     ProgressSink(FileOpResult* result, const std::vector<std::wstring>& topLevel) : result_(result) {
         for (const auto& p : topLevel) {
             top_.insert(LowerKey(p));
+            top_.insert(LowerKey(LongPath(p)));  // the sources still exist here
         }
     }
 
@@ -182,7 +200,9 @@ private:
         std::vector<BYTE> pidl;
     };
 
-    bool IsTop(const std::wstring& path) const { return top_.empty() || top_.count(LowerKey(path)) > 0; }
+    bool IsTop(const std::wstring& path) const {
+        return top_.empty() || top_.count(LowerKey(path)) > 0 || top_.count(LowerKey(LongPath(path))) > 0;
+    }
     void AddAffectedDir(const std::wstring& dir) {
         for (const auto& d : result_->affected) {
             if (EqualsPath(d, dir)) {
