@@ -5,6 +5,7 @@
 namespace {
 
 constexpr int kThreads = 3;
+constexpr int kNaturalWidth = 4;  // panoramas: at most this many times as wide as high
 
 bool IsCommonImage(const std::wstring& path) {
     static const wchar_t* kExt[] = {L".jpg", L".jpeg", L".png", L".bmp", L".gif", L".tif", L".tiff", L".webp", L".heic"};
@@ -17,9 +18,40 @@ bool IsCommonImage(const std::wstring& path) {
     return false;
 }
 
+// Windows makes the thumbnail of a folder from the first files in it. The rule for files from the Internet
+// applies to them too, and a folder without pictures keeps its icon.
+bool FolderThumbAllowed(const std::wstring& dir) {
+    constexpr int kMaxEntries = 5000;
+    constexpr int kMaxZoneChecks = 200;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileExW(JoinPath(dir, L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                FIND_FIRST_EX_LARGE_FETCH);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool picture = false;
+    bool allowed = true;
+    int entries = 0;
+    int checks = 0;
+    do {
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN)) {
+            allowed = false;  // would be downloaded
+        } else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            continue;
+        } else if (IsCommonImage(fd.cFileName)) {
+            picture = true;
+        } else if (++checks > kMaxZoneChecks || IsFromInternetZone(JoinPath(dir, fd.cFileName))) {
+            allowed = false;
+        }
+        allowed = allowed && ++entries <= kMaxEntries;
+    } while (allowed && FindNextFileW(h, &fd));
+    FindClose(h);
+    return allowed && picture;
+}
+
 // Recomposes the thumbnail in a square size x size cell, centered, as premultiplied BGRA
-// (the format expected by 32-bit image lists).
-HBITMAP ComposeCell(HBITMAP src, int size) {
+// (the format expected by 32-bit image lists). natural: no cell, the bitmap has the shape of the picture.
+HBITMAP ComposeCell(HBITMAP src, int size, bool natural) {
     BITMAP bm{};
     if (!GetObjectW(src, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 || bm.bmWidth > 4096 ||
         bm.bmHeight > 4096) {
@@ -65,16 +97,19 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
     // Scaling only if the thumbnail exceeds the cell: each pixel is the average of those it replaces.
     int dw = w;
     int dh = h;
-    if (w > size || h > size) {
-        const double s = std::min(size / static_cast<double>(w), size / static_cast<double>(h));
+    const int maxW = natural ? size * kNaturalWidth : size;
+    if (w > maxW || h > size) {
+        const double s = std::min(maxW / static_cast<double>(w), size / static_cast<double>(h));
         dw = std::max(1, static_cast<int>(w * s));
         dh = std::max(1, static_cast<int>(h * s));
     }
 
+    const int cellW = natural ? dw : size;
+    const int cellH = natural ? dh : size;
     BITMAPINFO out{};
     out.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    out.bmiHeader.biWidth = size;
-    out.bmiHeader.biHeight = -size;
+    out.bmiHeader.biWidth = cellW;
+    out.bmiHeader.biHeight = -cellH;
     out.bmiHeader.biPlanes = 1;
     out.bmiHeader.biBitCount = 32;
     out.bmiHeader.biCompression = BI_RGB;
@@ -87,9 +122,9 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
         return nullptr;
     }
     auto* dst = static_cast<std::uint32_t*>(bits);
-    std::fill(dst, dst + static_cast<size_t>(size) * static_cast<size_t>(size), 0u);
-    const int ox = (size - dw) / 2;
-    const int oy = (size - dh) / 2;
+    std::fill(dst, dst + static_cast<size_t>(cellW) * static_cast<size_t>(cellH), 0u);
+    const int ox = (cellW - dw) / 2;
+    const int oy = (cellH - dh) / 2;
     for (int y = 0; y < dh; ++y) {
         const int y0 = y * h / dh;
         const int y1 = std::max(y0 + 1, (y + 1) * h / dh);
@@ -110,7 +145,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
             for (int c = 0; c < 4; ++c) {
                 out32 |= ((sum[c] + n / 2) / n) << (8 * c);
             }
-            dst[static_cast<size_t>(oy + y) * static_cast<size_t>(size) + static_cast<size_t>(ox + x)] = out32;
+            dst[static_cast<size_t>(oy + y) * static_cast<size_t>(cellW) + static_cast<size_t>(ox + x)] = out32;
         }
     }
     return cell;
@@ -119,7 +154,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
 HBITMAP MakeThumbnail(const ThumbRequest& r) {
     // Same policy as the preview pane: for a file from the Internet, only common
     // image formats may be parsed (no PDF, Office documents, etc.).
-    if (IsFromInternetZone(r.path) && !IsCommonImage(r.path)) {
+    if (r.isDir ? !FolderThumbAllowed(r.path) : IsFromInternetZone(r.path) && !IsCommonImage(r.path)) {
         return nullptr;
     }
     ComPtr<IShellItemImageFactory> factory;
@@ -132,10 +167,10 @@ HBITMAP MakeThumbnail(const ThumbRequest& r) {
     }
     const auto flags = static_cast<SIIGBF>(flagBits);
     HBITMAP src = nullptr;
-    if (FAILED(factory->GetImage(SIZE{r.size, r.size}, flags, &src)) || !src) {
+    if (FAILED(factory->GetImage(SIZE{r.natural ? r.size * kNaturalWidth : r.size, r.size}, flags, &src)) || !src) {
         return nullptr;
     }
-    HBITMAP cell = ComposeCell(src, r.size);
+    HBITMAP cell = ComposeCell(src, r.size, r.natural);
     DeleteObject(src);
     return cell;
 }
@@ -154,6 +189,7 @@ std::unique_ptr<ThumbResult> ResultOf(const ThumbRequest& request) {
     result->pane = request.pane;
     result->epoch = request.epoch;
     result->key = request.key;
+    result->natural = request.natural;
     return result;
 }
 

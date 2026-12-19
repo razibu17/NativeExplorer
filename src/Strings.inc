@@ -29,12 +29,21 @@ NE_STR(TipRegex, L"Regular expressions (Ctrl+Shift+R)", L"Expressions régulièr
 NE_STR(TipDriveLeft, L"Left pane drive (Alt+F1)", L"Lecteur du panneau gauche (Alt+F1)")
 NE_STR(TipDriveRight, L"Right pane drive (Alt+F2)", L"Lecteur du panneau droit (Alt+F2)")
 
+NE_STR(QuickViewArchive, L"No preview inside an archive", L"Pas d'aperçu dans une archive")
+NE_STR(RecentClear, L"Clear the list", L"Effacer la liste")
+NE_STR(NoSubfolders, L"No subfolders", L"Aucun sous-dossier")
+
 // --- View modes -----------------------------------------------------------------------------------
+NE_STR(ViewPhotos, L"Photos", L"Photos")
+NE_STR(ViewExtraLarge, L"Extra large icons", L"Très grandes icônes")
 NE_STR(ViewLarge, L"Large icons", L"Grandes icônes")
 NE_STR(ViewMedium, L"Medium icons", L"Icônes moyennes")
 NE_STR(ViewSmall, L"Small icons", L"Petites icônes")
 NE_STR(ViewList, L"List", L"Liste")
 NE_STR(ViewDetails, L"Details", L"Détails")
+NE_STR(ViewForAllFmt, L"Use this view for all folders?\n\nThe views of %zu folder(s) that have their own will be forgotten.",
+       L"Utiliser cet affichage pour tous les dossiers ?\n\nL'affichage propre à %zu dossier(s) sera oublié.")
+NE_STR(ViewForAllDone, L"This view is now used for all folders", L"Cet affichage est maintenant utilisé pour tous les dossiers")
 
 // --- List columns ---------------------------------------------------------------------------------
 NE_STR(ColName, L"Name", L"Nom")
@@ -140,6 +149,14 @@ NE_STR(DriveFreeFmt, L"%s free of %s", L"%s libres sur %s")
 NE_STR(NetworkDriveFmt, L"Network Drive (%s)", L"Lecteur réseau (%s)")
 
 // --- Context menus --------------------------------------------------------------------------------
+NE_STR(MenuSlow, L"The Windows menu does not answer (a menu extension of another program?): here is the basic menu.",
+       L"Le menu de Windows ne répond pas (une extension d'un autre programme ?) : voici le menu de base.")
+NE_STR(MenuCrashed, L"The Windows menu has crashed (a menu extension of another program?): here is the basic menu.",
+       L"Le menu de Windows s'est arrêté (une extension d'un autre programme ?) : voici le menu de base.")
+NE_STR(MenuWaitWindows, L"Windows menu (wait for it)", L"Menu de Windows (attendre)")
+NE_STR(MenuPaste, L"Paste", L"Coller")
+NE_STR(MenuNewFolder, L"New folder", L"Nouveau dossier")
+NE_STR(SelectionChanged, L"The selection has changed: nothing was done.", L"La sélection a changé : rien n'a été fait.")
 NE_STR(MenuOpenNewTab, L"Open in new tab", L"Ouvrir dans un nouvel onglet")
 NE_STR(MenuOpenOtherPane, L"Open in the other pane", L"Ouvrir dans l'autre panneau")
 NE_STR(MenuOpenLocation, L"Open file location", L"Ouvrir l'emplacement")
@@ -147,6 +164,8 @@ NE_STR(MenuComputeSize, L"Calculate size", L"Calculer la taille")
 NE_STR(MenuOpen, L"Open", L"Ouvrir")
 NE_STR(MenuCut, L"Cut", L"Couper")
 NE_STR(MenuCopy, L"Copy", L"Copier")
+NE_STR(MenuDelete, L"Delete", L"Supprimer")
+NE_STR(MenuRename, L"Rename", L"Renommer")
 NE_STR(MenuDeleteFmt, L"Delete (%zu items)", L"Supprimer (%zu éléments)")
 NE_STR(MenuCopyPath, L"Copy path", L"Copier le chemin")
 NE_STR(MenuProperties, L"Properties", L"Propriétés")
@@ -230,6 +249,7 @@ NE_STR(UndoMenuFmt, L"Undo %s\tCtrl+Z", L"Annuler %s\tCtrl+Z")
 NE_STR(UndoLabelCopyFmt, L"copy of %s", L"la copie de %s")
 NE_STR(UndoLabelMoveFmt, L"move of %s", L"le déplacement de %s")
 NE_STR(UndoLabelDeleteFmt, L"deletion of %s", L"la suppression de %s")
+NE_STR(UndoLabelRenameManyFmt, L"rename of %s", L"le renommage de %s")
 NE_STR(UndoLabelRenameFmt, L"rename of “%s”", L"le renommage de « %s »")
 NE_STR(UndoLabelExtractFmt, L"extraction of %s", L"l'extraction de %s")
 NE_STR(UndoLabelCompressFmt, L"creation of “%s”", L"la création de « %s »")
@@ -253,6 +273,33 @@ NE_STR(OpStartFailed, L"Cannot start the operation (insufficient resources).",
 NE_STR(OpInterrupted, L"Operation interrupted", L"Opération interrompue")
 NE_STR(OpFailedFmt, L"Operation failed (code 0x%08X)", L"Échec de l'opération (code 0x%08X)")
 NE_STR(OpenManyFmt, L"Open %zu items?", L"Ouvrir %zu éléments ?")
+NE_STR(BatchTitleFmt, L"Rename %zu items", L"Renommer %zu éléments")
+NE_STR(BatchFind, L"Find:", L"Rechercher :")
+NE_STR(BatchReplace, L"Replace with:", L"Remplacer par :")
+NE_STR(BatchRegex, L"Regular expression", L"Expression régulière")
+NE_STR(BatchMatchCase, L"Match case", L"Respecter la casse")
+NE_STR(BatchPattern, L"New name:", L"Nouveau nom :")
+NE_STR(BatchStart, L"First number:", L"Premier numéro :")
+NE_STR(BatchCase, L"Letters:", L"Lettres :")
+NE_STR(BatchCaseKeep, L"Unchanged", L"Inchangées")
+NE_STR(BatchCaseLower, L"lowercase", L"minuscules")
+NE_STR(BatchCaseUpper, L"UPPERCASE", L"MAJUSCULES")
+NE_STR(BatchCaseTitle, L"First Letters", L"Premières Lettres")
+NE_STR(BatchExtension, L"Extension too", L"Extension aussi")
+NE_STR(BatchHint, L"<name> name    <n> number    <n:3> number with 3 digits    <date> date modified",
+       L"<name> nom    <n> numéro    <n:3> numéro à 3 chiffres    <date> date de modification")
+NE_STR(BatchNewName, L"New name", L"Nouveau nom")
+NE_STR(BatchProblem, L"Problem", L"Problème")
+NE_STR(BatchInvalid, L"not allowed", L"non autorisé")
+NE_STR(BatchDuplicate, L"used twice", L"en double")
+NE_STR(BatchTaken, L"already exists", L"existe déjà")
+NE_STR(BatchReading, L"Reading the existing names…", L"Lecture des noms existants…")
+NE_STR(BatchCountFmt, L"%zu to rename", L"%zu à renommer")
+NE_STR(BatchProblemsFmt, L"%zu to rename, %zu with a problem", L"%zu à renommer, %zu avec un problème")
+NE_STR(BatchRunning, L"Renaming…", L"Renommage en cours…")
+NE_STR(BatchRun, L"Rename", L"Renommer")
+NE_STR(BatchSkippedFmt, L"%zu item(s) could not be renamed and kept their name.",
+       L"%zu élément(s) n'ont pas pu être renommés et ont gardé leur nom.")
 NE_STR(RenameTitle, L"Rename", L"Renommer")
 NE_STR(RenameInvalid,
        L"Invalid name.\n\nA file name cannot contain any of the following characters:\n"
@@ -276,6 +323,16 @@ NE_STR(ErrDateFmt, L"Invalid date: “%s” (examples: date:today, date:7d, date
 NE_STR(PreviewSelect, L"Select a file to preview", L"Sélectionnez un fichier pour l'aperçu")
 NE_STR(PreviewFolder, L"Folder", L"Dossier")
 NE_STR(PreviewInternet, L"Preview disabled: file from the Internet", L"Aperçu désactivé : fichier provenant d'Internet")
+NE_STR(PreviewNoWebp,
+       L"Windows needs the free \"WebP Image Extensions\" from the Microsoft Store to show WebP pictures",
+       L"Windows a besoin de l'extension gratuite « Extensions d'images WebP » du Microsoft Store pour afficher les images WebP")
+NE_STR(PreviewNoPlayer,
+       L"Windows needs the free \"Media Feature Pack\" to play videos",
+       L"Windows a besoin du « Media Feature Pack » gratuit pour lire les vidéos")
+NE_STR(PreviewNoVideo, L"Windows cannot play this file: no picture in it, unsupported format or damaged file",
+       L"Windows ne peut pas lire ce fichier : pas d'image, format non pris en charge ou fichier abîmé")
+NE_STR(PreviewOnline, L"Video available online only: open it to download it",
+       L"Vidéo disponible en ligne uniquement : ouvrez-la pour la télécharger")
 NE_STR(PreviewNone, L"No preview for this file type", L"Pas d'aperçu pour ce type de fichier")
 NE_STR(PreviewTooLarge, L"File too large for text preview", L"Fichier trop volumineux pour l'aperçu texte")
 NE_STR(PreviewBinary, L"Binary file", L"Fichier binaire")
@@ -310,7 +367,8 @@ NE_STR(HelpShortcuts,
        L"Ctrl+C / Ctrl+X / Ctrl+V\tCopy / Cut / Paste\n"
        L"Ctrl+Z\t\t\tUndo the last operation\n"
        L"F6 / Shift+F6\t\tCopy / Move to the other pane\n"
-       L"F2\t\t\tRename\n"
+       L"F2\t\t\tRename, batch rename\n"
+       L"Space\t\t\tLarge preview (Esc: close)\n"
        L"F4\t\t\tEdit (Notepad++ or Notepad)\n"
        L"Del / Shift+Del\t\tRecycle Bin / Delete permanently\n"
        L"Ctrl+Shift+N\t\tNew folder\n"
@@ -323,7 +381,9 @@ NE_STR(HelpShortcuts,
        L"Ctrl+Shift+R\t\tRegular expressions\n"
        L"Esc\t\t\tStop / clear the search\n"
        L"Ctrl+H\t\t\tHidden files\n"
-       L"Ctrl+Shift+2 … 6, Ctrl+wheel\tView mode\n"
+       L"Ctrl+Shift+0\t\tPhotos view\n"
+       L"Ctrl+Shift+1 … 6\t\tOther views\n"
+       L"Ctrl+wheel\t\tIcon or photo size, view\n"
        L"Ctrl+Plus / Ctrl+Minus / Ctrl+0\tLarger / smaller / normal text\n"
        L"F1\t\t\tThis help",
        L"NAVIGATION\n"
@@ -347,7 +407,8 @@ NE_STR(HelpShortcuts,
        L"Ctrl+C / Ctrl+X / Ctrl+V\tCopier / Couper / Coller\n"
        L"Ctrl+Z\t\t\tAnnuler la dernière opération\n"
        L"F6 / Maj+F6\t\tCopier / Déplacer vers l'autre panneau\n"
-       L"F2\t\t\tRenommer\n"
+       L"F2\t\t\tRenommer, même en série\n"
+       L"Espace\t\t\tGrand aperçu (Échap : fermer)\n"
        L"F4\t\t\tModifier (Notepad++ ou Bloc-notes)\n"
        L"Suppr / Maj+Suppr\tCorbeille / Suppression définitive\n"
        L"Ctrl+Maj+N\t\tNouveau dossier\n"
@@ -360,7 +421,9 @@ NE_STR(HelpShortcuts,
        L"Ctrl+Maj+R\t\tExpressions régulières\n"
        L"Échap\t\t\tArrêter / effacer la recherche\n"
        L"Ctrl+H\t\t\tFichiers cachés\n"
-       L"Ctrl+Maj+2 … 6, Ctrl+molette\tMode d'affichage\n"
+       L"Ctrl+Maj+0\t\tAffichage Photos\n"
+       L"Ctrl+Maj+1 … 6\t\tAutres affichages\n"
+       L"Ctrl+molette\t\tTaille des images, affichage\n"
        L"Ctrl+Plus / Ctrl+Moins / Ctrl+0\tTexte plus grand / plus petit / normal\n"
        L"F1\t\t\tCette aide")
 NE_STR(HelpSearchTitle, L"Search syntax", L"Syntaxe de recherche")

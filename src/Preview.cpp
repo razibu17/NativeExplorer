@@ -1,14 +1,18 @@
 #include "Preview.h"
 
+#include "MediaInfo.h"
 #include "ShellOps.h"
-
-#include <wincodec.h>
-
-#pragma comment(lib, "windowscodecs.lib")
 
 namespace {
 constexpr wchar_t kPreviewClass[] = L"NativeExplorerPreview";
-constexpr UINT kMaxImageSide = 2048;  // caps the allocated memory (previously 8000x8000x4 = 256 MB)
+constexpr UINT kPictureDone = WM_APP + 1;  // lParam: PictureResult*
+constexpr UINT kAnimationImage = WM_APP + 2;
+constexpr UINT kVideoEvent = WM_APP + 3;
+constexpr UINT_PTR kTimerLoading = 1;
+constexpr UINT_PTR kTimerAnimation = 2;
+constexpr UINT_PTR kTimerVideo = 3;
+constexpr UINT kVideoMs = 200;
+constexpr unsigned kMaxAnimationSide = 1920;
 constexpr LONGLONG kMaxTextBytes = 512 * 1024;
 
 bool GetPreviewClsid(const std::wstring& path, CLSID* clsid) {
@@ -32,32 +36,6 @@ bool GetPreviewClsid(const std::wstring& path, CLSID* clsid) {
     return SUCCEEDED(CLSIDFromString(buf, clsid));
 }
 
-HBITMAP BitmapFromWic(IWICBitmapSource* source) {
-    UINT w = 0, h = 0;
-    if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0 || w > kMaxImageSide || h > kMaxImageSide) {
-        return nullptr;
-    }
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = static_cast<LONG>(w);
-    bi.bmiHeader.biHeight = -static_cast<LONG>(h);
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bmp || !bits) {
-        if (bmp) {
-            DeleteObject(bmp);
-        }
-        return nullptr;
-    }
-    const UINT stride = w * 4;
-    if (FAILED(source->CopyPixels(nullptr, stride, stride * h, static_cast<BYTE*>(bits)))) {
-        DeleteObject(bmp);
-        return nullptr;
-    }
-    return bmp;
-}
 }  // namespace
 
 bool PreviewHost::Create(HWND parent, HINSTANCE instance, int ctrlId) {
@@ -87,11 +65,13 @@ bool PreviewHost::Create(HWND parent, HINSTANCE instance, int ctrlId) {
     return true;
 }
 
-void PreviewHost::SetFont(HFONT font) {
+void PreviewHost::SetFont(HFONT font, HFONT iconFont) {
     font_ = font;
+    iconFont_ = iconFont;
     if (edit_) {
         SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     }
+    PlaceVideo();  // the controls follow the size of the text
 }
 
 void PreviewHost::SetPalette(const Palette* pal) {
@@ -100,6 +80,7 @@ void PreviewHost::SetPalette(const Palette* pal) {
         theme::ApplyControl(edit_, pal_->dark, L"Explorer", L"DarkMode_Explorer");
     }
     ApplyHandlerVisuals();
+    PlaceVideo();
     InvalidateRect(hwnd_, nullptr, TRUE);
     if (edit_) {
         InvalidateRect(edit_, nullptr, TRUE);
@@ -133,11 +114,16 @@ void PreviewHost::Layout() {
     if (edit_ && IsWindowVisible(edit_)) {
         MoveWindow(edit_, 0, 0, rc.right, rc.bottom, TRUE);
     }
+    PlaceVideo();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void PreviewHost::Destroy() {
     UnloadHandler();
+    pictures_.Stop();
+    animation_.End();
+    video_.End();
+    current_.clear();
 }
 
 LRESULT CALLBACK PreviewHost::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -166,12 +152,61 @@ LRESULT PreviewHost::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         HDC hdc = BeginPaint(hwnd_, &ps);
         RECT rc{};
         GetClientRect(hwnd_, &rc);
-        Paint(hdc, rc);
+        // Drawn aside first: otherwise the background shows for a moment before a large picture.
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, std::max(1L, rc.right), std::max(1L, rc.bottom));
+        HGDIOBJ old = SelectObject(mem, bmp);
+        Paint(mem, rc);
+        BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
         EndPaint(hwnd_, &ps);
         return 0;
     }
     case WM_ERASEBKGND:
         return 1;
+    case kPictureDone:
+        OnPicture(lParam);
+        return 0;
+    case kAnimationImage:
+        if (animation_.OnImage(lParam)) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return 0;
+    case kVideoEvent:
+        OnVideo(wParam, lParam);
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONUP:
+    case WM_MOUSEMOVE:
+    case WM_MOUSELEAVE:
+    case WM_CAPTURECHANGED:
+        if (video_.Ready() && OnMouse(msg, {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
+            return 0;
+        }
+        break;
+    case WM_TIMER:
+        if (wParam == kTimerVideo) {
+            UpdateVideo();
+            return 0;
+        }
+        if (wParam == kTimerAnimation) {
+            if (animation_.OnTimer()) {
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (wParam == kTimerLoading) {
+            KillTimer(hwnd_, kTimerLoading);
+            if (loading_) {
+                message_ = T(S::Loading);
+                InvalidateRect(hwnd_, nullptr, TRUE);
+            }
+            return 0;
+        }
+        break;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
         if (pal_) {
@@ -197,9 +232,14 @@ void PreviewHost::Paint(HDC hdc, const RECT& rc) {
     if (handler_ || (edit_ && IsWindowVisible(edit_))) {
         return;
     }
-    if (bitmap_) {
+    if (video_.Ready()) {
+        PaintControls(hdc);
+        return;
+    }
+    const bool playing = animation_.Bitmap() != nullptr;
+    if (const HBITMAP bitmap = playing ? animation_.Bitmap() : bitmap_) {
         BITMAP bm{};
-        GetObjectW(bitmap_, sizeof(bm), &bm);
+        GetObjectW(bitmap, sizeof(bm), &bm);
         if (bm.bmWidth <= 0 || bm.bmHeight <= 0) {
             return;
         }
@@ -213,11 +253,12 @@ void PreviewHost::Paint(HDC hdc, const RECT& rc) {
         const int x = (rc.right - dw) / 2;
         const int y = (rc.bottom - dh) / 2;
         HDC mem = CreateCompatibleDC(hdc);
-        HGDIOBJ old = SelectObject(mem, bitmap_);
+        HGDIOBJ old = SelectObject(mem, bitmap);
         // Premultiplied pixels (PBGRA): AlphaBlend handles PNG/ICO transparency.
         BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
         SetStretchBltMode(hdc, HALFTONE);
-        if (!GdiAlphaBlend(hdc, x, y, dw, dh, mem, 0, 0, bm.bmWidth, bm.bmHeight, bf)) {
+        SetBrushOrgEx(hdc, 0, 0, nullptr);
+        if ((playing ? animation_.Opaque() : opaque_) || !GdiAlphaBlend(hdc, x, y, dw, dh, mem, 0, 0, bm.bmWidth, bm.bmHeight, bf)) {
             StretchBlt(hdc, x, y, dw, dh, mem, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
         }
         SelectObject(mem, old);
@@ -241,6 +282,17 @@ void PreviewHost::Paint(HDC hdc, const RECT& rc) {
 }
 
 void PreviewHost::UnloadHandler() {
+    loading_ = false;
+    animation_.Stop();
+    if (video_.Active()) {
+        KillTimer(hwnd_, kTimerVideo);
+        video_.Close();
+        if (dragging_) {
+            dragging_ = false;
+            ReleaseCapture();
+        }
+        hot_ = Part::None;
+    }
     if (handler_) {
         handler_->Unload();
         handler_->Release();
@@ -279,14 +331,28 @@ void PreviewHost::ShowPath(const std::wstring& path, bool isDir) {
         InvalidateRect(hwnd_, nullptr, TRUE);
         return;
     }
-    // Security: no third-party preview handler for files marked "Internet"
-    // (same policy as Explorer, cf. NTLM leaks through the preview pane).
-    const bool untrusted = IsFromInternetZone(path);
-    if ((!untrusted && TryShellPreview(path)) || TryImage(path) || TryText(path)) {
+    ShowFile(path, false);
+}
+
+// videoTried: the player of Windows cannot play it; other previews can still show something.
+void PreviewHost::ShowFile(const std::wstring& path, bool videoTried) {
+    if (!videoTried && TryVideo(path)) {
+        message_.clear();
         InvalidateRect(hwnd_, nullptr, TRUE);
         return;
     }
-    message_ = untrusted ? T(S::PreviewInternet) : T(S::PreviewNone);
+    // Security: no third-party preview handler for files marked "Internet"
+    // (same policy as Explorer, cf. NTLM leaks through the preview pane).
+    const bool untrusted = IsFromInternetZone(path);
+    // Animated formats: shown here, where they can play.
+    if ((!untrusted && !MayBeAnimated(path) && TryShellPreview(path)) || TryImage(path) || TryText(path)) {
+        if (loading_) {
+            message_.clear();
+        }
+        InvalidateRect(hwnd_, nullptr, TRUE);
+        return;
+    }
+    message_ = untrusted ? T(S::PreviewInternet) : T(videoTried ? S::PreviewNoVideo : S::PreviewNone);
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -337,64 +403,34 @@ bool PreviewHost::TryShellPreview(const std::wstring& path) {
     return true;
 }
 
+// Decoded in the background: the answer comes with kPictureDone.
 bool PreviewHost::TryImage(const std::wstring& path) {
-    const wchar_t* ext = PathFindExtensionW(path.c_str());
-    if (!ext || !ext[0]) {
+    if (!IsPictureFile(path) || !pictures_.Start(hwnd_, kPictureDone)) {
         return false;
     }
-    static const wchar_t* kImageExt[] = {L".png", L".jpg", L".jpeg", L".bmp", L".gif", L".tif", L".tiff",
-                                         L".ico", L".webp", L".heic", L".jxr", L".dds"};
-    bool isImage = false;
-    for (const wchar_t* e : kImageExt) {
-        if (_wcsicmp(ext, e) == 0) {
-            isImage = true;
-            break;
+    pictures_.Request({++pictureId_, path, maxSide_});
+    loading_ = true;
+    SetTimer(hwnd_, kTimerLoading, 200, nullptr);  // until then, nothing: most pictures are faster
+    return true;
+}
+
+void PreviewHost::OnPicture(LPARAM lParam) {
+    const std::unique_ptr<PictureResult> r(reinterpret_cast<PictureResult*>(lParam));
+    if (!loading_ || r->id != pictureId_) {
+        if (r->bitmap) {
+            DeleteObject(r->bitmap);  // another file was selected in the meantime
         }
+        return;
     }
-    if (!isImage) {
-        return false;
+    loading_ = false;
+    KillTimer(hwnd_, kTimerLoading);
+    bitmap_ = r->bitmap;
+    opaque_ = r->opaque;
+    message_ = T(r->noDecoder ? S::PreviewNoWebp : S::PreviewNone);
+    if (bitmap_ && MayBeAnimated(current_) && AnimationsEnabled()) {
+        animation_.Play(hwnd_, kAnimationImage, kTimerAnimation, current_, std::min(maxSide_, kMaxAnimationSide));
     }
-    ComPtr<IWICImagingFactory> factory;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.Put()))) ||
-        !factory) {
-        return false;
-    }
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
-                                                  decoder.Put())) ||
-        !decoder) {
-        return false;
-    }
-    ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.Put())) || !frame) {
-        return false;
-    }
-    UINT w = 0, h = 0;
-    if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) {
-        return false;
-    }
-    IWICBitmapSource* source = frame.Get();
-    ComPtr<IWICBitmapScaler> scaler;
-    if (w > kMaxImageSide || h > kMaxImageSide) {
-        const double s = std::min(kMaxImageSide / static_cast<double>(w), kMaxImageSide / static_cast<double>(h));
-        const UINT sw = std::max(1u, static_cast<UINT>(w * s));
-        const UINT sh = std::max(1u, static_cast<UINT>(h * s));
-        if (FAILED(factory->CreateBitmapScaler(scaler.Put())) || !scaler ||
-            FAILED(scaler->Initialize(frame.Get(), sw, sh, WICBitmapInterpolationModeFant))) {
-            return false;
-        }
-        source = scaler.Get();
-    }
-    ComPtr<IWICFormatConverter> conv;
-    if (FAILED(factory->CreateFormatConverter(conv.Put())) || !conv) {
-        return false;
-    }
-    if (FAILED(conv->Initialize(source, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                WICBitmapPaletteTypeCustom))) {
-        return false;
-    }
-    bitmap_ = BitmapFromWic(conv.Get());
-    return bitmap_ != nullptr;
+    InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
 bool PreviewHost::TryText(const std::wstring& path) {
@@ -488,4 +524,264 @@ bool PreviewHost::TryText(const std::wstring& path) {
     MoveWindow(edit_, 0, 0, rc.right, rc.bottom, TRUE);
     ShowWindow(edit_, SW_SHOW);
     return true;
+}
+
+// --- Video ----------------------------------------------------------------------------------------
+
+namespace {
+
+// Written like in the Length column.
+MediaInfo Total(const VideoPlayer& video) {
+    MediaInfo m;
+    m.durationMs = static_cast<std::uint64_t>(video.Length() * 1000);
+    return m;
+}
+
+}  // namespace
+
+// Opened in the background: the answer comes with kVideoEvent.
+bool PreviewHost::TryVideo(const std::wstring& path) {
+    if (!IsVideoFile(path) || !video_.Open(hwnd_, instance_, kVideoEvent, path)) {
+        return false;
+    }
+    stopped_ = !AnimationsEnabled();  // then, only on request
+    loading_ = true;
+    SetTimer(hwnd_, kTimerLoading, 400, nullptr);
+    return true;
+}
+
+void PreviewHost::OnVideo(WPARAM wParam, LPARAM lParam) {
+    switch (video_.OnMessage(wParam, lParam)) {
+    case VideoPlayer::Change::Ready:
+        loading_ = false;
+        KillTimer(hwnd_, kTimerLoading);
+        video_.Mute(!soundOn_);
+        PlaceVideo();
+        UpdateVideo();
+        SetTimer(hwnd_, kTimerVideo, kVideoMs, nullptr);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        break;
+    case VideoPlayer::Change::Failed: {
+        const VideoState state = video_.State();
+        const std::wstring path = current_;
+        UnloadHandler();
+        KillTimer(hwnd_, kTimerLoading);
+        if (state == VideoState::NoPlayer || state == VideoState::Online) {
+            message_ = T(state == VideoState::Online ? S::PreviewOnline : S::PreviewNoPlayer);
+            InvalidateRect(hwnd_, nullptr, TRUE);
+            break;
+        }
+        const HWND focus = GetFocus();
+        ShowFile(path, true);
+        if (focus && GetFocus() != focus && IsWindow(focus)) {
+            SetFocus(focus);  // taken by some preview handlers
+        }
+        break;
+    }
+    case VideoPlayer::Change::Other:
+        UpdateVideo();
+        break;
+    default:
+        break;
+    }
+}
+
+void PreviewHost::Suspend(bool suspend) {
+    suspended_ = suspend;
+    animation_.Pause(suspend);
+    UpdateVideo();
+}
+
+void PreviewHost::UpdateVideo() {
+    if (!video_.Ready()) {
+        return;
+    }
+    const bool visible = IsWindowVisible(hwnd_) && !IsIconic(GetAncestor(hwnd_, GA_ROOT));
+    video_.Play(visible && !suspended_ && !stopped_ && !dragging_);
+    video_.Mute(!soundOn_);  // can be changed in the other preview
+    if (visible) {
+        const RECT bar = ControlsRect();
+        InvalidateRect(hwnd_, &bar, FALSE);
+    }
+}
+
+RECT PreviewHost::ControlsRect() const {
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    rc.top = std::max(0L, rc.bottom - std::max(DpiScale(hwnd_, 32), FontLineHeight(hwnd_, font_) + DpiScale(hwnd_, 12)));
+    return rc;
+}
+
+void PreviewHost::PlaceVideo() {
+    if (!video_.Ready()) {
+        return;
+    }
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    rc.bottom = ControlsRect().top;
+    const int margin = DpiScale(hwnd_, 8);
+    const int availW = std::max(1, static_cast<int>(rc.right) - 2 * margin);
+    const int availH = std::max(1, static_cast<int>(rc.bottom) - 2 * margin);
+    const SIZE size = video_.Size();
+    const double scale = std::min({availW / static_cast<double>(size.cx), availH / static_cast<double>(size.cy), 1.0});
+    const int w = std::max(1, static_cast<int>(size.cx * scale + 0.5));
+    const int h = std::max(1, static_cast<int>(size.cy * scale + 0.5));
+    const int x = (rc.right - w) / 2;
+    const int y = (rc.bottom - h) / 2;
+    video_.Place({x, y, x + w, y + h}, pal_ ? pal_->window : GetSysColor(COLOR_WINDOW));
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+RECT PreviewHost::PartRect(Part part) const {
+    RECT rc = ControlsRect();
+    const int side = rc.bottom - rc.top;
+    if (part == Part::Play) {
+        rc.right = rc.left + side;
+    } else if (part == Part::Sound) {
+        rc.left = rc.right - side;
+    } else {
+        rc.left += side + DpiScale(hwnd_, 6);
+        rc.right -= side + DpiScale(hwnd_, 6);
+        // The time is on the right of the bar, if there is enough room for both.
+        HDC hdc = GetDC(hwnd_);
+        HGDIOBJ old = font_ ? SelectObject(hdc, font_) : nullptr;
+        const std::wstring text = FormatDuration(Total(video_));
+        const std::wstring both = text + L" / " + text;
+        SIZE size{};
+        GetTextExtentPoint32W(hdc, both.c_str(), static_cast<int>(both.size()), &size);
+        if (old) {
+            SelectObject(hdc, old);
+        }
+        ReleaseDC(hwnd_, hdc);
+        const int time = size.cx + DpiScale(hwnd_, 10);
+        const bool room = rc.right - rc.left - time >= DpiScale(hwnd_, 40);
+        if (part == Part::Bar) {
+            rc.right = std::max(rc.left, rc.right - (room ? time : 0));
+        } else {  // the time
+            rc.left = room ? rc.right - time : rc.right;
+        }
+    }
+    return rc;
+}
+
+PreviewHost::Part PreviewHost::PartAt(POINT pt) const {
+    for (const Part part : {Part::Play, Part::Sound, Part::Bar}) {
+        const RECT rc = PartRect(part);
+        if (PtInRect(&rc, pt)) {
+            return part == Part::Bar && video_.Length() <= 0 ? Part::None : part;
+        }
+    }
+    const RECT bar = ControlsRect();
+    return pt.y >= 0 && pt.y < bar.top ? Part::Picture : Part::None;
+}
+
+void PreviewHost::PaintControls(HDC hdc) {
+    if (!pal_) {
+        return;
+    }
+    const RECT all = ControlsRect();
+    FillRect(hdc, &all, theme::Brush(pal_->chrome));
+    SetBkMode(hdc, TRANSPARENT);
+    auto button = [&](Part part, const wchar_t* glyph, const wchar_t* text) {
+        RECT rc = PartRect(part);
+        if (hot_ == part) {
+            RECT inner = rc;
+            InflateRect(&inner, -DpiScale(hwnd_, 3), -DpiScale(hwnd_, 3));
+            FillRect(hdc, &inner, theme::Brush(pal_->hover));
+        }
+        HGDIOBJ old = SelectObject(hdc, iconFont_ ? iconFont_ : font_);
+        SetTextColor(hdc, pal_->text);
+        DrawTextW(hdc, iconFont_ ? glyph : text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, old);
+    };
+    button(Part::Play, stopped_ ? L"\uE768" : L"\uE769", stopped_ ? L"\u25B6" : L"||");
+    button(Part::Sound, soundOn_ ? L"\uE767" : L"\uE74F", soundOn_ ? L"\u266A" : L"\u00D7");
+
+    const double length = video_.Length();
+    const double position = std::clamp(dragging_ ? dragged_ : video_.Position(), 0.0, std::max(length, 0.0));
+    const RECT bar = PartRect(Part::Bar);
+    if (length > 0 && bar.right > bar.left) {
+        const int thick = DpiScale(hwnd_, hot_ == Part::Bar || dragging_ ? 6 : 4);
+        RECT line{bar.left, (bar.top + bar.bottom - thick) / 2, bar.right, (bar.top + bar.bottom + thick) / 2};
+        FillRect(hdc, &line, theme::Brush(pal_->border));
+        line.right = line.left + static_cast<int>((bar.right - bar.left) * (position / length));
+        FillRect(hdc, &line, theme::Brush(pal_->accent));
+        const int half = DpiScale(hwnd_, 2);
+        RECT knob{line.right - half, line.top - half * 2, line.right + half, line.bottom + half * 2};
+        FillRect(hdc, &knob, theme::Brush(pal_->accent));
+    }
+    RECT time = PartRect(Part::None);
+    if (time.right > time.left) {
+        std::wstring text = FormatSeconds(static_cast<unsigned long long>(length > 0 ? position : video_.Position()));
+        if (length > 0) {
+            text += L" / " + FormatDuration(Total(video_));
+        }
+        HGDIOBJ old = font_ ? SelectObject(hdc, font_) : nullptr;
+        SetTextColor(hdc, pal_->text);
+        DrawTextW(hdc, text.c_str(), -1, &time, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        if (old) {
+            SelectObject(hdc, old);
+        }
+    }
+}
+
+void PreviewHost::DragPosition(int x, bool exact) {
+    const RECT bar = PartRect(Part::Bar);
+    const double part = static_cast<double>(x - bar.left) / std::max(1L, bar.right - bar.left);
+    dragged_ = std::clamp(part, 0.0, 1.0) * video_.Length();
+    video_.Seek(std::min(dragged_, std::max(0.0, video_.Length() - 0.05)), exact);  // at the very end, it would start again
+}
+
+bool PreviewHost::OnMouse(UINT msg, POINT pt) {
+    const RECT bar = ControlsRect();
+    switch (msg) {
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK: {
+        const Part part = PartAt(pt);
+        if (part == Part::Play || part == Part::Picture) {
+            stopped_ = !stopped_;
+        } else if (part == Part::Sound) {
+            soundOn_ = !soundOn_;
+        } else if (part == Part::Bar) {
+            dragging_ = true;
+            SetCapture(hwnd_);
+            DragPosition(pt.x, false);
+        } else {
+            return false;
+        }
+        UpdateVideo();
+        return true;
+    }
+    case WM_LBUTTONUP:
+        if (!dragging_) {
+            return false;
+        }
+        DragPosition(pt.x, true);
+        dragging_ = false;
+        ReleaseCapture();
+        UpdateVideo();
+        return true;
+    case WM_CAPTURECHANGED:
+        if (dragging_) {
+            dragging_ = false;
+            UpdateVideo();
+        }
+        return true;
+    default: {
+        const Part part = msg == WM_MOUSELEAVE ? Part::None : PartAt(pt);
+        if (dragging_) {
+            DragPosition(pt.x, false);
+        } else if (part != hot_) {
+            if (hot_ == Part::None) {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd_, 0};
+                TrackMouseEvent(&track);
+            }
+            hot_ = part;
+        } else {
+            return true;
+        }
+        InvalidateRect(hwnd_, &bar, FALSE);
+        return true;
+    }
+    }
 }

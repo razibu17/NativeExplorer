@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.5**
+**Version 0.6**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies. If 7-Zip, WinRAR or Notepad++ is installed, it can use them.
@@ -46,8 +46,8 @@ Ready-to-run builds are on the repository's **Releases** page. Each release has:
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
 
 ```powershell
-Get-FileHash .\NativeExplorer-v0.5-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-Get-FileHash .\NativeExplorer-v0.5-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+Get-FileHash .\NativeExplorer-v0.6-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.6-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
 ```
 
 The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
@@ -62,7 +62,14 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Dual pane** | Two independent panes (F9), each with its own tabs and drive selector. F6 / Shift+F6 copy or move to the other pane. Swap panes, open the same folder in the other pane, [compare and synchronize folders](#compare-and-synchronize-folders). |
 | **Drive selector** | A dropdown at the left of each pane's tab row lists every drive with its icon, label and free space. Alt+F1 / Alt+F2 open it. |
 | **Folder tree** | Favorites and "This PC". Right-click a folder and choose *Add to favorites* to pin it below the personal folders; right-click a pinned folder to move or remove it. One that is not available (network, USB drive) stays in the list. The tree follows the current folder and updates when a USB drive is plugged in or removed. |
-| **Views** | Large (192 px), medium (96 px) and small icons (32 px), all with thumbnails; list; details. Ctrl+mouse wheel switches view. |
+| **Views** | Photos; extra large (256 px), large (192 px), medium (96 px) and small icons (32 px), all with thumbnails; list; details. Ctrl+mouse wheel changes the size in steps, then the view. Folders show the first pictures they contain (local drives only). |
+| **Photos view** | Ctrl+Shift+0. Pictures and videos side by side in rows, in their own shape and never cropped, in the order of the list. Ctrl+mouse wheel changes their height. Folders and other files appear as tiles. Selection, copy, rename, drag and drop and the context menu work as in the other views. |
+| **View per folder** | The view, sort order and optional columns you choose are remembered for that folder only (the 500 most recent ones). *View → Use this view for all folders*, *Forget folder views*, or turn off *Remember the view of each folder*. |
+| **Address bar** | Click a parent folder to open it, or the arrow after it to list its subfolders. Click the empty part, or press Ctrl+L, to type a path. The button at the right lists the last 20 folders, and can clear them. |
+| **Large preview** | Space shows the selected file in a large window; the arrow keys go to the next one, Space or Esc closes it. Photos are shown the right way up. |
+| **Animated WebP and GIF** | They play in the preview pane, in the large preview, and in the Photos view for the picture under the mouse or the selected one. The file is not locked while it plays. Nothing plays if *Animation effects* are turned off in the Windows settings. WebP needs the free *WebP Image Extensions* of the Microsoft Store, already present on most computers. |
+| **Videos** | They play in the preview pane and in the large preview, without the sound at first, with play/pause (or a click on the picture), position, time and sound. The sound stays on or off, as you chose, until the program closes. In the Photos view, the video under the mouse or the selected one plays without sound. The file can be renamed, moved or deleted while it plays. Only one preview plays at a time, and nothing plays in a hidden or minimized window. If *Animation effects* are turned off in the Windows settings, a video starts only when you ask. |
+| **Batch rename** | F2 with several items selected: find and replace (with regular expressions if needed), name pattern with `<name>`, `<n>`, `<n:3>` and `<date>`, upper or lower case. The new names are shown before anything changes, and conflicts are marked. One Ctrl+Z undoes the whole batch. |
 | **Media columns** | *Dimensions* (pictures and videos) and *Length* (videos) in the details view, with sorting. They appear when the folder contains pictures or videos; right-click the column headers to always or never show them. |
 | **More columns** | *Date created* and *Attributes* (R read-only, H hidden, S system, A archive, C compressed, E encrypted, L link, O offline), with sorting. Off by default: right-click the column headers. |
 | **Scripts** | Opening a `.bat`, `.cmd` or `.ps1` file runs it in its own folder, in a console that **stays open** so that its messages can be read. See [Security notes](#security-notes). |
@@ -79,7 +86,7 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **File hashes** | SHA-256 and SHA-512 of one or more files, computed in the background in a separate window (*SHA-256 / SHA-512…* in the context menu). Results can be copied in `sha256sum` format. |
 | **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculate size" in the context menu). |
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
-| **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
+| **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), in a separate process so that a faulty extension cannot freeze or close the window, drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
 | **Themes** | System, light or dark, including a dark menu bar, dark scroll bars and dark list headers. |
 | **Text size** | 90 to 175% of the Windows text size, applied instantly (*View → Text size*, Ctrl+Plus, Ctrl+Minus, Ctrl+0). Menus and Windows dialogs keep the Windows size. |
 | **Language** | English (US) or French. Follows the Windows display language by default; *View → Language* switches it instantly, without a restart. |
@@ -207,7 +214,7 @@ The last 20 operations can be undone. The *Edit* menu shows what Ctrl+Z will und
 |---|---|
 | Copy / paste | The copies are moved **to the Recycle Bin**, after a confirmation. Nothing is permanently deleted. |
 | Move / cut-paste | The items are moved back to their original folder under their original names. A name conflict there shows the usual Windows dialog. |
-| Rename | The item is renamed back. |
+| Rename, batch rename | The items are renamed back, all at once for a batch. |
 | Extract / compress | The extracted items, or the new archive, are moved **to the Recycle Bin**, after a confirmation. |
 | Delete to Recycle Bin | The items are restored from the Recycle Bin to where they were. The folder is recreated if it no longer exists. |
 | Permanent delete (Shift+Del) | **Not undoable.** |
@@ -330,7 +337,8 @@ Press **F1** in the app to see the same list.
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+Z | Undo |
 | F6 / Shift+F6 | Copy / move to the other pane (F6 inside an archive: extract) |
-| F2 | Rename. As in Explorer, the name is selected without its extension. |
+| F2 | Rename. As in Explorer, the name is selected without its extension. With several items selected: batch rename. |
+| Space | Large preview (arrows: next item; Space or Esc: close). Ctrl+Space selects. |
 | F4 | Edit the selected file(s) with Notepad++, or Notepad |
 | Del / Shift+Del | Recycle Bin / permanent delete |
 | Ctrl+Shift+N | New folder |
@@ -346,7 +354,9 @@ Press **F1** in the app to see the same list.
 | Ctrl+Shift+R | Regex mode |
 | Esc | Stop or clear the search |
 | Ctrl+H | Show hidden files |
-| Ctrl+Shift+2 … 6, Ctrl+wheel | View mode |
+| Ctrl+Shift+0 | Photos view |
+| Ctrl+Shift+1 … 6 | Extra large, large, medium and small icons, list, details |
+| Ctrl+wheel | Size of the icons or photos, then view |
 | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Larger / smaller / normal text (also on the numeric keypad) |
 
 ---
@@ -384,7 +394,7 @@ NativeExplorer.exe /select,D:\a.txt  # opens the parent folder and selects the f
 
 ## Tests
 
-The `tests` folder holds five automated test suites. `FileOpsTest.cpp` runs the **real** file-operation code against real files:
+The `tests` folder holds nine automated test suites. `FileOpsTest.cpp` runs the **real** file-operation code against real files:
 - copy, same-folder copy (automatic "- Copy" rename; Windows names it in its own language), move, Recycle Bin, and every undo path
 - SHA-256 checks of every file before and after each step
 - name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
@@ -394,6 +404,10 @@ The `tests` folder holds five automated test suites. `FileOpsTest.cpp` runs the 
 - sort order compared with the Windows function that Explorer uses, detection of a refresh without change, search on one and several threads (same results, limit, cancellation, links not followed), `date:` option (`ListTest.cpp`)
 - archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. This needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
 - folder comparison and synchronization, mirror and undo, unreadable folders, junctions, files that change in between, media columns, scripts run from folders with unusual names (`SyncTest.cpp`)
+- batch rename: rules, conflicts, swaps and chains of names, folders with their content, cancellation, undo (`RenameTest.cpp`)
+- views per folder, address bar, placement of the Photos view, pictures and their orientation, damaged context-menu messages (`ViewTest.cpp`)
+- animated WebP and GIF: combined images, durations, repeats, damaged and oversized files, playback (`AnimationTest.cpp`). The WebP checks are skipped, with a message, if Windows has no WebP decoder
+- videos: images, colors, speed, late images, turned videos, play, pause, position, sound on and off, files renamed or deleted while they play, damaged files, quick changes (`VideoTest.cpp`). The checks are skipped, with a message, if Windows has no media player or no video encoder
 - the "move into the same folder" and "copy a folder into itself" guards
 
 ```powershell
@@ -432,6 +446,21 @@ src/
   FolderSync.*        folder comparison and synchronization plan (no window)
   SyncWindow.*        synchronization window
   MediaInfo.*         dimensions and length of pictures and videos (Windows property system)
+  ExplorerViews.cpp   main window: views, view of each folder, Photos view, large preview
+  ExplorerAddress.cpp main window: address bar and recent folders
+  ExplorerMenu.cpp    main window: context menus
+  MenuHost.*          Windows context menu in a second process (this program, started in a hidden mode)
+  FolderViews.*       views remembered per folder
+  Breadcrumb.*        clickable address bar
+  PhotoLayout.*       placement of the pictures in rows (no window)
+  PhotoView.*         Photos view, drawn over the list, which keeps the items and the selection
+  QuickView.*         large preview window
+  PictureLoader.*     background decoding of pictures
+  Animation.*         reads and plays animated WebP and GIF files
+  VideoSource.*       opens videos and reads their images (Media Foundation)
+  VideoPlayer.*       plays a video with its sound, for the previews
+  RenamePlan.*        new names and conflicts of a batch rename (no window)
+  RenameWindow.*      batch rename window
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
   Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
@@ -448,7 +477,11 @@ tests/
   ArchiveTest.cpp     archives
   ListTest.cpp        sorting, refresh, recursive search, date filter
   SyncTest.cpp        folder synchronization, media columns, scripts
-  run-tests.ps1       builds and runs the five suites
+  RenameTest.cpp      batch rename
+  ViewTest.cpp        folder views, address bar, Photos view, pictures, menu messages
+  AnimationTest.cpp   animated WebP and GIF
+  VideoTest.cpp       videos
+  run-tests.ps1       builds and runs the nine suites
 third_party/
   bit7z/              bit7z 4.1.0 source code (MPL-2.0)
   7zip/               interface headers of 7-Zip (LGPL)
@@ -462,7 +495,8 @@ Background work never touches the UI from another thread. Directory listing, sea
 
 Settings are stored per user in `HKEY_CURRENT_USER\Software\NativeExplorer`:
 - theme, language, dual pane, tree, preview, hidden files, recursive search, regex mode
-- default view, optional columns, pinned favorites, text size and splitter positions
+- default view, views of the folders where you changed something, the last 20 folders opened
+- pinned favorites, text size and splitter positions
 - open tabs and window placement
 - weekly version check: your choice, the dates of the last check and the last versions announced
 
@@ -478,7 +512,12 @@ Delete the key to reset everything.
   - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`, `winhttp`, `version`, `propsys`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
   - The image is linked with `/DEPENDENTLOADFLAG:0x800`, so the loader resolves its remaining static imports from System32.
 - **Image-load policy:** the process refuses DLLs from network shares and DLLs written by low-integrity processes, and prefers System32 images (`ProcessImageLoadPolicy`). It also terminates on heap corruption.
-- **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the process (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
+- **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the menu process or the window (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
+- **Context menu:** the menu extensions of other programs are loaded in a second process (the same executable, started by its full path with `/menuhost`), which talks to the window through private pipes. Message sizes and contents are checked. If it crashes or does not answer within 8 seconds, it is stopped and Native Explorer shows its own menu. It runs with your rights: this protects against faulty extensions, not malicious ones.
+- **Pictures of folders:** Windows makes them, so they are asked for only on local drives, and not for folders that contain files from the Internet other than common image formats, or files that are only in the cloud.
+- **Pictures and animations** are decoded by Windows (WIC), which Microsoft keeps up to date; no decoder is included in the program. Animations above 100 MB, or with more than 50 million pixels per image, are not played. `.webp` and `.gif` files never use a preview handler of another program.
+- **Videos** are decoded by Windows too (Media Foundation), **inside** Native Explorer and not in a separate process: a flaw in one of these decoders would affect the program, so keep Windows and the Microsoft Store extensions up to date. Videos from the Internet are played in the usual formats only (mp4, m4v, mov, avi, mkv, webm, wmv, mpg, mpeg). A video that is only in the cloud is never downloaded by a preview.
+- **Privacy:** the recent folders and the views per folder are stored in the registry, in your user profile. Both can be cleared from the menus.
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
 - **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats. Their dimensions and length are read for common image and video formats only.
 - **External programs** (7-Zip, WinRAR, Notepad++, Notepad) are located through `HKEY_LOCAL_MACHINE`, `Program Files` and System32 only, never through `PATH` or per-user settings, and started by absolute path without a command interpreter.
@@ -497,15 +536,16 @@ Delete the key to reset everything.
 **Known limitations**
 - Drag-and-drop operations are performed by the Windows Shell and are not recorded for Ctrl+Z.
 - A permanent delete (Shift+Del) cannot be undone. That is by design.
+- An animated file whose first image is fully transparent has a black thumbnail.
+- Which videos play depends on Windows and its extensions (WebM, VP9, AV1, HEVC, MPEG-2). The "N" editions of Windows need the *Media Feature Pack*. In the Photos view, videos larger than 4K keep their still thumbnail.
+- While a video plays, the folder it is in cannot be renamed or moved: select another item first.
+- The Photos view and the large preview are not available inside archives.
 - Archives cannot be modified in place, and archives that 7-Zip or WinRAR creates from its own dialog are not recorded for Ctrl+Z.
 
 **Ideas for future versions**
 - "Copy with verification": compare SHA-256 hashes after copying, for backups.
 - Remember the last folder per drive and per pane.
-- Batch rename, preview with the Space key.
-- Windows context menu in a separate process, so that a faulty shell extension cannot close the window.
-- Breadcrumb address bar, recent folders.
-- View, column widths and sort order saved per folder.
+- Column widths saved per folder.
 - Search inside files.
 - Raise the warning level to `/W4` + `/analyze`, and add unit tests for the path helpers in `Common.h`.
 
@@ -516,7 +556,7 @@ Delete the key to reset everything.
 Releases are built and published by GitHub Actions (`.github/workflows/release.yml`):
 
 1. Set the new version in `src/resource.h` (`APP_VERSION_MAJOR`, `APP_VERSION_MINOR`, `APP_VERSION_PATCH`, `APP_VERSION_STR`, `APP_VERSION_WSTR`) and at the top of this README, then commit.
-2. Tag and push: `git tag -a v0.6 -m "Native Explorer 0.6"` then `git push origin main v0.6`.
+2. Tag and push: `git tag -a v0.7 -m "Native Explorer 0.7"` then `git push origin main v0.7`.
 
 The workflow then:
 - checks that the tag matches `APP_VERSION_STR` (it stops otherwise);

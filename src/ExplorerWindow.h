@@ -3,7 +3,12 @@
 #include "ArchiveJobs.h"
 #include "Common.h"
 #include "DragDrop.h"
+#include "Breadcrumb.h"
+#include "PhotoView.h"
+#include "QuickView.h"
 #include "FileOps.h"
+#include "FolderViews.h"
+#include "MenuHost.h"
 #include "MediaInfo.h"
 #include "Preview.h"
 #include "ShellOps.h"
@@ -22,11 +27,6 @@ constexpr size_t kMaxOpenAtOnce = 20;
 constexpr UINT kFirstToolCommand = 0x8200;
 constexpr UINT kLastToolCommand = 0x82FF;
 
-enum class ViewMode { Large = 0, Medium = 1, Small = 2, List = 3, Details = 4 };
-
-// When a media column is shown.
-enum class ColumnShow { Auto = 0, Always = 1, Never = 2 };
-
 // Remembered selection (by path), restored after a refresh / tab switch.
 struct SelState {
     std::vector<std::wstring> selected;
@@ -43,9 +43,7 @@ struct ClosedTab {
     std::wstring path;
     std::vector<std::wstring> history;
     size_t historyIndex = 0;
-    int sortCol = 0;
-    bool sortAsc = true;
-    ViewMode view = ViewMode::Details;
+    FolderLook look;
 };
 
 struct Tab {
@@ -57,9 +55,7 @@ struct Tab {
     std::vector<FileItem> allItems;
     std::vector<FileItem> viewItems;
     std::wstring filter;
-    int sortCol = 0;
-    bool sortAsc = true;
-    ViewMode view = ViewMode::Details;
+    FolderLook look;
 
     std::uint64_t gen = 0;  // generation of the pending request: stale results are ignored
     bool loading = false;
@@ -129,6 +125,7 @@ struct Pane {
     HWND list = nullptr;
     HWND drives = nullptr;  // drive dropdown
     TabStrip tabs;
+    PhotoView photos;  // over the list in the Photos view
     std::vector<std::unique_ptr<Tab>> tabList;
     int active = 0;
     IDropTarget* dropTarget = nullptr;
@@ -148,10 +145,30 @@ struct Pane {
     Tab& Cur() { return *tabList[static_cast<size_t>(active)]; }
 };
 
+// What was right-clicked: the menu answers later, and the command acts on these items,
+// whatever the selection has become.
+struct MenuTarget {
+    bool tree = false;
+    int pane = 0;
+    std::uint64_t tabId = 0;
+    std::wstring folder;
+    std::vector<std::wstring> paths;  // empty: the folder itself
+    std::vector<std::wstring> dirs;   // the folders among them
+    std::vector<ContextMenuExtra> extras;
+    POINT pt{};
+    bool extended = false;
+    bool patient = false;             // the user asked to wait for a slow menu
+};
+
+inline constexpr UINT_PTR kTimerAutoRefresh = 3;
+inline constexpr UINT_PTR kTimerMenu = 9;
+
 inline constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
 
 // Lists of strings in the registry (tabs, favorites).
 std::vector<std::wstring> RegReadMulti(HKEY key, const wchar_t* name, size_t maxCount);
+std::wstring MediaKey(const FileItem& item);  // of a file or folder in the caches
+UINT ViewCommand(const FolderLook& look);  // its menu command
 void RegWriteMulti(HKEY key, const wchar_t* name, const std::vector<std::wstring>& values);
 
 // Weekly check of the 7-Zip and WinRAR versions: user's choice (0 = not asked yet)...
@@ -164,7 +181,7 @@ inline constexpr WPARAM kCheckManual = 2;     // same, the user asked for it
 
 DWORD ArchiverCheckChoice();
 
-class ExplorerWindow : public IFileDropHost {
+class ExplorerWindow : public IFileDropHost, private PhotoOwner {
 public:
     static bool RegisterClassOnce(HINSTANCE instance);
     bool Create(HINSTANCE instance, int show, const std::wstring& startPath);
@@ -189,8 +206,17 @@ private:
     LRESULT OnListNotify(int paneIndex, NMHDR* hdr);
     LRESULT OnTreeNotify(NMHDR* hdr);
     LRESULT OnButtonCustomDraw(NMCUSTOMDRAW* cd);
+
+    // Context menus (ExplorerMenu.cpp)
     void OnContextMenu(HWND from, POINT screenPt);
-    bool ShowMultiFolderMenu(int paneIndex, const std::vector<std::wstring>& paths, POINT screenPt);
+    void OnTreeContextMenu(POINT screenPt);
+    void AskForMenu();                  // shows the Windows menu for menu_
+    void OnMenuHost(LPARAM lParam);
+    void ShowSimpleMenu(S reason);      // our own menu for menu_. S::Count: nothing to explain
+    void RunMenuChoice(const ContextMenuResult& choice);
+    bool MenuSelectionUnchanged();
+    void ShowPropertiesOf(const std::vector<std::wstring>& paths);
+
     void OnTimer(UINT_PTR id);
     void OnPaint();
 
@@ -254,6 +280,14 @@ private:
     void OnEnumDone(LPARAM lParam);
     void UpdateChrome();
     void UpdateAddress();
+    void ShowAddressBox(bool show);  // text box instead of the buttons
+    void OnAddressNotify(const NMBREADCRUMB& nm);
+    void OnAddressFolders(std::uint64_t id, const std::vector<std::pair<std::wstring, std::wstring>>& dirs);
+    int PickPath(const std::vector<PathPart>& choices, const RECT& below, const std::wstring& current, const wchar_t* last);
+    bool ReadSubfolders(const std::wstring& path, UINT message, std::uint64_t id);
+    void AddRecentFolder(const std::wstring& path);
+    void LoadRecentFolders();
+    void SaveRecentFolders() const;
     void UpdateNavButtons();
     void UpdateWatches();
     bool ConcernsTabs(LONG event, const std::wstring& path) const;
@@ -280,8 +314,33 @@ private:
     void SetDropHighlight(int paneIndex, int index);
     void UpdateStatus();
     void UpdatePreview();
+    void ToggleQuickView();
+    void UpdateQuickView();
+
+    // Photos view (PhotoOwner)
+    PhotoItem PhotoAt(int pane, int index) override;
+    std::wstring PhotoPath(int pane, int index) override;
+    int PhotoIcon(int pane, int index) override;
+    void PhotoClicked(int pane) override { SetActivePane(pane, false); }
+    void PhotoOpen(int pane) override;
+    void PhotoOpenTab(int pane, int index) override;
+    void PhotoDrag(int pane) override { BeginDrag(pane, false); }
+    void PhotoZoom(int pane, int delta) override { CycleView(pane, delta > 0 ? -1 : 1); }
+    void PhotoHover(int pane, int index) override;
+    void PhotoRenamed(int pane, int index, const std::wstring& name) override;
+    void UpdatePhotos(int paneIndex);  // shows or hides the view, and gives it the items of the list
+    void RedrawList(int paneIndex);
+    int HitItem(int paneIndex, POINT client) const;  // client area of the list
+    void EditItemName(int paneIndex, int index);
+    bool RenameInPlace(int paneIndex, int index, const std::wstring& text);
     void CycleView(int paneIndex, int delta);
-    void SetView(ViewMode mode);
+    void SetView(ViewMode mode, int size = 0);
+    void LookChanged(const Tab& tab);   // the user changed the look of this tab: remembers it
+    void UseFolderLook(Tab& tab) const;
+    void ApplyLook(int paneIndex);      // after a change of the look of the displayed tab
+    void SetRememberViews(bool remember);
+    void UseViewForAll();
+    void ForgetViews();
     void SetTreeVisible(bool visible);
 
     // Thumbnails
@@ -289,6 +348,7 @@ private:
     void EnsureThumbList(int paneIndex, int size, int listKind);
     void ResetThumbs(int paneIndex);
     void CancelPendingThumbs(int paneIndex);
+    bool OnFixedDrive(const std::wstring& path) const;
     int ImageFor(int paneIndex, const FileItem& item);
     int IconFor(int paneIndex, int systemIndex);
     int SystemIcon(const FileItem& item);  // its own icon once it is loaded, the one of its type before
@@ -400,6 +460,17 @@ private:
     HWND btnUp_ = nullptr;
     HWND btnRefresh_ = nullptr;
     HWND address_ = nullptr;
+    Breadcrumb crumbs_;
+    QuickView quickView_;
+    ULONGLONG lastTyped_ = 0;     // last letter typed in a list to find a name
+    bool swallowSpace_ = false;
+    std::wstring photoHover_;     // name of the picture under the mouse
+    std::wstring crumbPath_;      // subfolders asked for, see BCN_LIST
+    RECT crumbRect_{};
+    ULONGLONG crumbAsked_ = 0;
+    std::uint64_t crumbTab_ = 0;
+    std::uint64_t crumbId_ = 0;
+    std::vector<std::wstring> recentFolders_;
     HWND search_ = nullptr;
     HWND chkRecursive_ = nullptr;
     HWND chkRegex_ = nullptr;
@@ -408,6 +479,8 @@ private:
     HWND btnPreview_ = nullptr;
     HWND btnTree_ = nullptr;
     ThumbnailLoader thumbs_;
+    MenuHost menuHost_;
+    MenuTarget menu_;
     IconLoader icons_;
     std::unordered_map<std::wstring, int> fileIcons_;  // file key -> system icon index, -1 none, -2 pending
     std::vector<std::wstring> pinned_;                 // favorites added by the user, as shown in the tree
@@ -437,11 +510,9 @@ private:
     bool showHidden_ = false;
     bool recursive_ = false;
     bool regex_ = false;
-    ViewMode defaultView_ = ViewMode::Details;
-    ColumnShow showDimensions_ = ColumnShow::Auto;
-    ColumnShow showDuration_ = ColumnShow::Auto;
-    bool showCreated_ = false;
-    bool showAttributes_ = false;
+    FolderLook defaultLook_;         // of the folders that have none of their own
+    FolderViews folderViews_;
+    bool rememberViews_ = true;
     int treeWidth_ = 240;     // in logical pixels (96 dpi)
     int previewWidth_ = 320;  // same
     int paneRatio_ = 500;     // left pane share, in thousandths

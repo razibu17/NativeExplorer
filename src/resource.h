@@ -2,10 +2,10 @@
 
 // Application version (shown in the "?" menu and the About box).
 #define APP_VERSION_MAJOR       0
-#define APP_VERSION_MINOR       5
+#define APP_VERSION_MINOR       6
 #define APP_VERSION_PATCH       0
-#define APP_VERSION_STR         "0.5"
-#define APP_VERSION_WSTR        L"0.5"
+#define APP_VERSION_STR         "0.6"
+#define APP_VERSION_WSTR        L"0.6"
 
 #define IDI_APP                 1
 #define IDR_ACCEL               2
@@ -32,6 +32,9 @@
 #define IDC_BTN_TREE            1019
 #define IDC_DRIVES              1020
 #define IDC_DRIVES_RIGHT        1021
+#define IDC_CRUMBS              1022
+#define IDC_PHOTOS              1023
+#define IDC_PHOTOS_RIGHT        1024
 #define IDC_CHK_REGEX           1023
 
 #define IDM_NEW_FOLDER          2001
@@ -114,6 +117,12 @@
 #define IDM_COL_CREATED         2261
 #define IDM_COL_ATTRIBUTES      2262
 #define IDM_REOPEN_TAB          2263
+#define IDM_VIEW_XLARGE         2264
+#define IDM_VIEW_PHOTOS         2265
+#define IDM_REMEMBER_VIEWS      2266
+#define IDM_VIEW_FOR_ALL        2267
+#define IDM_FORGET_VIEWS        2268
+#define IDM_QUICK_VIEW          2269
 #define IDR_MAINMENU_FR         4
 
 // Dialogs (texts are set by the code, in the GUI language)
@@ -141,3 +150,7 @@
 #define WM_SYNC_DONE            (WM_APP + 14)
 #define WM_MEDIA_INFO           (WM_APP + 15)
 #define WM_ICON_DONE            (WM_APP + 16)
+#define WM_MENU_HOST            (WM_APP + 17)
+#define WM_ADDRESS_FOLDERS      (WM_APP + 18)
+#define WM_QUICK_VIEW_FOCUS     (WM_APP + 19)
+#define WM_QUICK_VIEW_CLOSED    (WM_APP + 20)

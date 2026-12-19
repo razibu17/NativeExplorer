@@ -25,6 +25,9 @@ constexpr const wchar_t* kOther[] = {L"dib", L"heic", L"heif", L"avif", L"jxl", 
                                      L"cr3", L"nef",  L"arw",  L"orf",  L"rw2", L"raf", L"asf",  L"m2ts", L"mts",
                                      L"3gp", L"3g2",  L"flv",  L"vob",  L"ogv", L"mxf"};
 
+constexpr const wchar_t* kVideos[] = {L"mp4", L"m4v", L"mov",  L"avi", L"mkv", L"webm", L"wmv", L"mpg", L"mpeg",
+                                      L"asf", L"m2ts", L"mts", L"3gp", L"3g2", L"flv",  L"vob", L"ogv", L"mxf"};
+
 std::uint64_t Number(IPropertyStore* store, const PROPERTYKEY& key) {
     PROPVARIANT v;
     PropVariantInit(&v);
@@ -42,9 +45,17 @@ bool IsMediaFile(const std::wstring& name) {
     return HasExtension(name, kCommon, std::size(kCommon)) || HasExtension(name, kOther, std::size(kOther));
 }
 
+bool IsCommonMediaFile(const std::wstring& name) {
+    return HasExtension(name, kCommon, std::size(kCommon));
+}
+
+bool IsVideoFile(const std::wstring& name) {
+    return HasExtension(name, kVideos, std::size(kVideos));
+}
+
 MediaInfo ReadMediaInfo(const std::wstring& path) {
     MediaInfo m;
-    if (!IsMediaFile(path) || (!HasExtension(path, kCommon, std::size(kCommon)) && IsFromInternetZone(path))) {
+    if (!IsMediaFile(path) || (!IsCommonMediaFile(path) && IsFromInternetZone(path))) {
         return m;
     }
     ComPtr<IPropertyStore> store;
@@ -54,10 +65,7 @@ MediaInfo ReadMediaInfo(const std::wstring& path) {
     std::uint64_t w = Number(store.Get(), PKEY_Image_HorizontalSize);
     std::uint64_t h = Number(store.Get(), PKEY_Image_VerticalSize);
     bool turned = false;
-    if (w && h) {
-        const std::uint64_t orientation = Number(store.Get(), PKEY_Photo_Orientation);
-        turned = orientation >= 5 && orientation <= 8;  // EXIF: rotated by 90 or 270 degrees
-    } else {
+    if (!w || !h) {  // for pictures, Windows already takes the EXIF orientation into account
         w = Number(store.Get(), PKEY_Video_FrameWidth);
         h = Number(store.Get(), PKEY_Video_FrameHeight);
         const std::uint64_t degrees = Number(store.Get(), PKEY_Video_Orientation);
@@ -79,10 +87,10 @@ std::wstring FormatDimensions(const MediaInfo& info) {
 }
 
 std::wstring FormatDuration(const MediaInfo& info) {
-    if (!info.durationMs) {
-        return {};
-    }
-    const unsigned long long s = std::max<std::uint64_t>(1, (info.durationMs + 500) / 1000);
+    return info.durationMs ? FormatSeconds(std::max<std::uint64_t>(1, (info.durationMs + 500) / 1000)) : std::wstring();
+}
+
+std::wstring FormatSeconds(unsigned long long s) {
     wchar_t buf[48];
     if (s >= 3600) {
         swprintf_s(buf, L"%llu:%02llu:%02llu", s / 3600, s / 60 % 60, s % 60);

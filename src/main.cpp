@@ -1,5 +1,6 @@
 #include "ExplorerWindow.h"
 #include "Dialogs.h"
+#include "MenuHost.h"
 #include "Theme.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -92,6 +93,14 @@ bool AllowAcceleratorInEdit(const MSG& msg) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HardenProcess();
+    // Hidden mode: helper process that shows the Windows context menu for another instance.
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        if (argc > 1 && wcscmp(argv[1], kMenuHostArg) == 0) {
+            return RunMenuHost(instance, argc, argv);
+        }
+        LocalFree(argv);
+    }
     HRESULT hr = OleInitialize(nullptr);
     if (FAILED(hr)) {
         return 1;

@@ -199,21 +199,22 @@ UINT InsertMenuExtras(HMENU menu, const std::vector<ContextMenuExtra>& extras, U
     return position;
 }
 
-ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
-                                       const std::wstring& folderPath, bool background,
-                                       const std::vector<ContextMenuExtra>& extras) {
+void ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
+                          const std::wstring& folderPath, bool background, const std::vector<ContextMenuExtra>& extras,
+                          const ContextMenuHooks& hooks) {
     ContextMenuResult result;
+    bool shown = false;
     std::wstring folderDir = folderPath;
     std::vector<std::wstring> items;
     if (!background) {
         if (paths.empty()) {
-            return result;
+            return;
         }
         // Items of a search result can come from different folders:
         // IShellFolder::GetUIObjectOf requires a common parent, so those of the first item are kept.
         folderDir = ParentPath(paths[0]);
         if (folderDir.empty()) {
-            return result;
+            return;
         }
         for (const auto& p : paths) {
             if (EqualsPath(ParentPath(p), folderDir)) {
@@ -224,7 +225,7 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
 
     ComPtr<IShellFolder> folder;
     if (FAILED(BindToFolder(folderDir, folder.Put())) || !folder) {
-        return result;
+        return;
     }
 
     ComPtr<IContextMenu> menu;
@@ -254,7 +255,7 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
             constexpr UINT kFirst = 1;
             constexpr UINT kLast = 0x7FFF;
             UINT flags = CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME;
-            if (GetKeyState(VK_SHIFT) < 0) {
+            if (hooks.extended) {
                 flags |= CMF_EXTENDEDVERBS;
             }
             if (SUCCEEDED(menu->QueryContextMenu(popup, 0, kFirst, kLast, flags))) {
@@ -266,8 +267,11 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
                 if (!g_cm3) {
                     menu->QueryInterface(IID_IContextMenu2, reinterpret_cast<void**>(&g_cm2));
                 }
-                const int cmd = static_cast<int>(
-                    TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, hwnd, nullptr));
+                shown = hooks.beforeShow();
+                const int cmd = shown
+                                    ? static_cast<int>(TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                                                        screenPt.x, screenPt.y, hwnd, nullptr))
+                                    : 0;
                 if (g_cm3) {
                     g_cm3->Release();
                     g_cm3 = nullptr;
@@ -300,6 +304,8 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
                         result.verb = own;
                         result.shift = GetKeyState(VK_SHIFT) < 0;
                     } else {
+                        result.invoked = true;
+                        hooks.chosen(result);
                         CMINVOKECOMMANDINFOEX info{};
                         info.cbSize = sizeof(info);
                         info.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
@@ -316,7 +322,6 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
                         info.nShow = SW_SHOWNORMAL;
                         info.ptInvoke = screenPt;
                         menu->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&info));
-                        result.invoked = true;
                     }
                 }
             }
@@ -327,7 +332,9 @@ ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring
     for (auto* child : children) {
         CoTaskMemFree(child);
     }
-    return result;
+    if (shown && !result.invoked) {
+        hooks.chosen(result);
+    }
 }
 
 bool RenameItem(HWND hwnd, const std::wstring& path, const std::wstring& newName) {

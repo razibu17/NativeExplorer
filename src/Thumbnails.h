@@ -8,6 +8,8 @@ struct ThumbRequest {
     std::wstring path;
     std::wstring key;
     int size = 0;
+    bool isDir = false;
+    bool natural = false;    // the shape of the picture, "size" pixels high at most, instead of a square
     bool cacheOnly = false;  // cloud files not present locally: no download
 };
 
@@ -16,7 +18,8 @@ struct ThumbResult {
     int pane = 0;
     std::uint32_t epoch = 0;
     std::wstring key;
-    HBITMAP bitmap = nullptr;  // premultiplied 32-bit DIB of size x size, or nullptr if there is no thumbnail
+    HBITMAP bitmap = nullptr;  // premultiplied 32-bit DIB, or nullptr if there is no thumbnail
+    bool natural = false;      // the request was for PhotoView
     bool dropped = false;      // request dropped (queue full): ask again later
 };
 

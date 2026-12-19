@@ -33,9 +33,16 @@ struct ContextMenuExtra {
 };
 // Inserts the entries at the top of a menu, or at the given position. Returns the next position.
 UINT InsertMenuExtras(HMENU menu, const std::vector<ContextMenuExtra>& extras, UINT position = 0);
-ContextMenuResult ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
-                                       const std::wstring& folderPath, bool background,
-                                       const std::vector<ContextMenuExtra>& extras = {});
+// Loads the menu extensions of other programs: only called in the helper process (see MenuHost.h).
+struct ContextMenuHooks {
+    bool extended = false;             // also the entries shown with Shift
+    std::function<bool()> beforeShow;  // the menu is ready; returns false to give up
+    // Called once the menu is closed and before a command is run (result.invoked: about to run).
+    std::function<void(const ContextMenuResult&)> chosen;
+};
+void ShowShellContextMenu(HWND hwnd, const std::vector<std::wstring>& paths, const POINT& screenPt,
+                          const std::wstring& folderPath, bool background, const std::vector<ContextMenuExtra>& extras,
+                          const ContextMenuHooks& hooks);
 // Call from the WndProc: forwards menu messages to IContextMenu2/3 ("Send to", "New"… submenus).
 bool HandleContextMenuMessage(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT* result);
 

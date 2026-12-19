@@ -1,5 +1,7 @@
 #include "FileOps.h"
 
+#include "RenamePlan.h"
+
 #include <process.h>
 #include <sherrors.h>
 
@@ -11,6 +13,11 @@
 #define TRACE(...) (fwprintf(stderr, __VA_ARGS__), fflush(stderr))
 #else
 #define TRACE(...) ((void)0)
+#endif
+
+#ifdef FILEOPS_TEST
+bool g_testEngine = false;  // batch rename: everything goes through Windows' engine
+int g_testStopAfter = -1;  // batch rename: simulates a cancellation after this many items
 #endif
 
 namespace {
@@ -220,6 +227,60 @@ private:
     std::vector<Candidate> candidates_;
 };
 
+// Notes which renames were really done.
+class RenameSink final : public IFileOperationProgressSink {
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) {
+            return E_POINTER;
+        }
+        if (riid == IID_IUnknown || riid == IID_IFileOperationProgressSink) {
+            *ppv = static_cast<IFileOperationProgressSink*>(this);
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    // Lives on the stack of the operation, which outlives the calls.
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP StartOperations() override { return S_OK; }
+    STDMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    STDMETHODIMP PreRenameItem(DWORD, IShellItem* item, LPCWSTR) override {
+        current_ = ItemPath(item);  // asked now: afterwards, the item can already have its new name
+#ifdef FILEOPS_TEST
+        if (g_testStopAfter >= 0 && g_testStopAfter-- == 0) {
+            return E_ABORT;
+        }
+#endif
+        return S_OK;
+    }
+    STDMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* created) override {
+        const std::wstring now = ItemPath(created);
+        if (Processed(hr) && Exists(now)) {
+            done[LowerKey(current_)] = now;
+        }
+        return S_OK;
+    }
+    STDMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreDeleteItem(DWORD, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    STDMETHODIMP ResetTimer() override { return S_OK; }
+    STDMETHODIMP PauseTimer() override { return S_OK; }
+    STDMETHODIMP ResumeTimer() override { return S_OK; }
+
+    std::unordered_map<std::wstring, std::wstring> done;  // old path (lowercase) -> new path
+
+private:
+    std::wstring current_;
+};
+
 struct Job {
     HWND hwnd = nullptr;
     std::unique_ptr<FileOpResult> result;
@@ -376,8 +437,204 @@ void RunSync(FileOpResult& r) {
     r.nothingToDo = copies.empty() && removals == 0;
 }
 
+#ifdef FILEOPS_TEST
+bool ForceEngine() {
+    return g_testEngine;
+}
+#else
+constexpr bool ForceEngine() {
+    return false;
+}
+#endif
+
+template <class Moved>
+void RenameWithEngine(FileOpResult& r, const std::vector<RenameStep>& steps, const std::vector<std::wstring>& now, Moved moved) {
+    ComPtr<IFileOperation> op;
+    if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(op.Put()))) || !op) {
+        r.hr = E_FAIL;
+        return;
+    }
+    op->SetOperationFlags(FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT | FOF_ALLOWUNDO);
+    std::unordered_set<std::wstring> leaving;
+    int queued = 0;
+    for (const auto& step : steps) {
+        const std::wstring& source = now[step.item];
+        const std::wstring target = JoinPath(ParentPath(source), step.newName);
+        if (!EqualsPath(target, source) && leaving.count(LowerKey(target)) == 0 && Exists(target)) {
+            continue;
+        }
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(SHCreateItemFromParsingName(source.c_str(), nullptr, IID_PPV_ARGS(item.Put()))) && item &&
+            SUCCEEDED(op->RenameItem(item.Get(), step.newName.c_str(), nullptr))) {
+            leaving.insert(LowerKey(source));
+            ++queued;
+        }
+    }
+    if (queued == 0) {
+        return;
+    }
+    RenameSink sink;
+    DWORD cookie = 0;
+    const bool advised = SUCCEEDED(op->Advise(&sink, &cookie));
+    const HRESULT hr = op->PerformOperations();
+    if (FAILED(hr)) {
+        r.hr = hr;
+    }
+    BOOL aborted = FALSE;
+    op->GetAnyOperationsAborted(&aborted);
+    r.aborted = r.aborted || aborted != FALSE;
+    if (advised) {
+        op->Unadvise(cookie);
+    }
+    for (const auto& step : steps) {
+        const auto done = sink.done.find(LowerKey(now[step.item]));
+        if (done != sink.done.end()) {
+            const std::wstring to = done->second;
+            moved(step.item, to);
+        }
+    }
+}
+
+// Batch rename. A name that is taken is never overwritten: the item keeps its name.
+void RunRename(FileOpResult& r) {
+    const auto& items = r.request.items;
+    std::vector<RenameTarget> targets;
+    std::unordered_map<std::wstring, size_t> holders;  // current path -> item
+    std::unordered_map<std::wstring, std::wstring> longFolders;
+    for (const auto& it : items) {
+        if (!Exists(it.src) || !IsValidFileName(it.newName)) {
+            ++r.changed;
+            continue;
+        }
+        const std::wstring folder = ParentPath(it.src);
+        auto known = longFolders.find(folder);
+        if (known == longFolders.end()) {
+            known = longFolders.emplace(folder, LongPath(folder)).first;
+        }
+        const std::wstring path = JoinPath(known->second, FileNameOf(it.src));
+        holders[LowerKey(path)] = targets.size();
+        targets.push_back({path, it.newName});
+    }
+    // An item whose new name is held by something that stays there cannot be renamed, nor those waiting for it.
+    std::vector<bool> blocked(targets.size(), false);
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < targets.size(); ++i) {
+            const std::wstring wanted = JoinPath(ParentPath(targets[i].path), targets[i].newName);
+            const auto holder = holders.find(LowerKey(wanted));
+            const bool taken = holder == holders.end() ? Exists(wanted) : holder->second != i && blocked[holder->second];
+            if (!blocked[i] && taken) {
+                blocked[i] = again = true;
+            }
+        }
+    }
+    std::vector<RenameTarget> free;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (blocked[i]) {
+            ++r.changed;
+        } else {
+            free.push_back(std::move(targets[i]));
+        }
+    }
+    if (free.empty()) {
+        r.nothingToDo = true;
+        r.hr = S_FALSE;
+        return;
+    }
+    std::vector<std::wstring> now;  // current path of each item
+    for (const auto& t : free) {
+        now.push_back(t.path);
+        AddAffected(r, ParentPath(t.path));
+    }
+    auto moved = [&](size_t i, const std::wstring& to) {
+        if (GetFileAttributesW(to.c_str()) & FILE_ATTRIBUTE_DIRECTORY) {
+            r.renamedFolders.emplace_back(now[i], to);
+        }
+        now[i] = to;
+    };
+    for (const auto& group : PlanRenames(free)) {
+        const bool finishing = group.front().fromTemporary;
+        if (r.aborted && !finishing) {
+            continue;  // cancelled: only the temporary names are still replaced
+        }
+        std::vector<RenameStep> refused;
+        for (const auto& step : group) {
+            const std::wstring& source = now[step.item];
+            if (step.fromTemporary && EqualsPath(source, free[step.item].path)) {
+                continue;  // it never got its temporary name
+            }
+#ifdef FILEOPS_TEST
+            if (g_testStopAfter >= 0 && !g_testEngine && g_testStopAfter-- == 0) {
+                r.aborted = true;
+                break;
+            }
+#endif
+            const std::wstring target = JoinPath(ParentPath(source), step.newName);
+            // Direct rename: immediate, and it fails if the name is taken. Once an item is refused (file in use,
+            // administrator rights needed…), Windows' engine does the rest, with its dialogs.
+            if (refused.empty() && !ForceEngine() && MoveFileExW(source.c_str(), target.c_str(), 0)) {
+                moved(step.item, target);
+            } else if (!refused.empty() || ForceEngine() || GetLastError() != ERROR_ALREADY_EXISTS) {
+                refused.push_back(step);
+            }
+        }
+        if (!refused.empty() && !r.aborted) {
+            RenameWithEngine(r, refused, now, moved);
+        }
+    }
+    // Whatever happened, no temporary name is left: the new name if it is free, otherwise the old one.
+    std::unordered_map<std::wstring, std::wstring> folders;  // folder of an item -> its path now
+    auto folderNow = [&](size_t i) {
+        const std::wstring was = ParentPath(free[i].path);
+        auto it = folders.find(was);
+        if (it == folders.end()) {
+            it = folders.emplace(was, PathAfterRenames(was, r.renamedFolders)).first;
+        }
+        return it->second;
+    };
+    for (size_t i = 0; i < free.size(); ++i) {
+        const std::wstring name = FileNameOf(now[i]);
+        if (name.compare(0, wcslen(kTemporaryPrefix), kTemporaryPrefix) != 0 || free[i].newName == name) {
+            continue;
+        }
+        for (const std::wstring& wanted : {free[i].newName, FileNameOf(free[i].path)}) {
+            const std::wstring target = JoinPath(folderNow(i), wanted);
+            if (MoveFileExW(JoinPath(folderNow(i), name).c_str(), target.c_str(), 0)) {
+                moved(i, target);
+                folders.clear();
+                break;
+            }
+        }
+    }
+    for (const auto& dir : r.affected) {  // Windows Explorer and the other programs
+        SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, dir.c_str(), nullptr);
+    }
+    for (size_t i = 0; i < free.size(); ++i) {
+        if (FileNameOf(now[i]) != free[i].newName) {
+            ++r.changed;
+        }
+        if (now[i] != free[i].path) {
+            // The folders that contain it can have been renamed too.
+            const std::wstring end = JoinPath(folderNow(i), FileNameOf(now[i]));
+            r.renamed.emplace_back(free[i].path, end);
+            r.undo.items.push_back(FileOpItem{end, ParentPath(end), FileNameOf(free[i].path), {}});
+        }
+    }
+    if (r.request.isUndo || r.undo.items.empty()) {
+        r.undo = UndoRecord{};
+        return;
+    }
+    r.undo.type = UndoType::Rename;
+    r.undo.label = UndoLabel::Rename;
+    r.undo.labelName = FileNameOf(free.front().path);
+}
+
 void Run(FileOpResult& r) {
     const FileOpRequest& req = r.request;
+    if (req.kind == FileOpKind::Rename) {
+        RunRename(r);
+        return;
+    }
     if (req.kind == FileOpKind::Sync) {
         RunSync(r);
         return;
@@ -404,6 +661,7 @@ void Run(FileOpResult& r) {
         flags |= FOF_NOCONFIRMATION;  // automated test bench only, never in the application
 #endif
         break;
+    case FileOpKind::Rename:
     case FileOpKind::Sync:
     case FileOpKind::Delete:
         break;  // permanent delete: the Shell confirmation is still shown
@@ -600,6 +858,17 @@ std::vector<std::wstring> FilterSources(FileOpKind kind, const std::vector<std::
         out.push_back(s);
     }
     return out;
+}
+
+std::wstring PathAfterRenames(const std::wstring& path,
+                              const std::vector<std::pair<std::wstring, std::wstring>>& renamed) {
+    std::wstring now = path;
+    for (const auto& [from, to] : renamed) {
+        if (IsSameOrInside(from, now)) {
+            now = to + now.substr(StripTrailingSlash(from).size());
+        }
+    }
+    return now;
 }
 
 bool FileOpManager::Start(HWND notify, FileOpRequest request) {

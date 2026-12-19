@@ -5,7 +5,6 @@
 #include "ShellOps.h"
 
 #include <process.h>
-#include <vssym32.h>
 
 namespace {
 
@@ -97,24 +96,6 @@ private:
         return self->Handle(msg, wParam, lParam);
     }
 
-    // The header sends its drawing notifications to the list: light text in dark mode.
-    static LRESULT CALLBACK ListProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
-        if (m == WM_NOTIFY && reinterpret_cast<NMHDR*>(l)->code == NM_CUSTOMDRAW) {
-            const auto* self = reinterpret_cast<SyncWindow*>(ref);
-            const auto* cd = reinterpret_cast<NMCUSTOMDRAW*>(l);
-            if (self->pal_.dark && cd->dwDrawStage == CDDS_PREPAINT) {
-                return CDRF_NOTIFYITEMDRAW;
-            }
-            if (self->pal_.dark && cd->dwDrawStage == CDDS_ITEMPREPAINT) {
-                SetTextColor(cd->hdc, self->pal_.text);
-                return CDRF_DODEFAULT;
-            }
-        } else if (m == WM_NCDESTROY) {
-            RemoveWindowSubclass(h, ListProc, id);
-        }
-        return DefSubclassProc(h, m, w, l);
-    }
-
     HWND Child(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
         HWND h = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, hwnd_,
                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
@@ -135,7 +116,6 @@ private:
         CheckDlgButton(hwnd_, kIdSubfolders, BST_CHECKED);
         list_ = Child(WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS, kIdList);
         ListView_SetExtendedListViewStyle(list_, LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);
-        SetWindowSubclass(list_, ListProc, 1, reinterpret_cast<DWORD_PTR>(this));
         const int unit = FontLineHeight(hwnd_, font_);
         struct Column {
             S text;
@@ -158,10 +138,7 @@ private:
         Child(L"BUTTON", T(S::SyncRun), WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, kIdRun);
         Child(L"BUTTON", T(S::BtnClose), WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL);
         ThemeDialog(hwnd_, pal_);
-        theme::ApplyControl(ListView_GetHeader(list_), pal_.dark, L"ItemsView", L"DarkMode_ItemsView");
-        ListView_SetBkColor(list_, pal_.window);
-        ListView_SetTextBkColor(list_, pal_.window);
-        ListView_SetTextColor(list_, pal_.text);
+        ThemeDialogList(list_, pal_);
     }
 
     int TextWidth(const std::wstring& text) const {
@@ -418,43 +395,10 @@ private:
         }
     }
 
-    // Themed check boxes ignore the text color: in dark mode they are drawn here.
-    LRESULT DrawCheckBox(const NMCUSTOMDRAW* cd) const {
-        if (!pal_.dark || cd->dwDrawStage != CDDS_PREPAINT) {
-            return CDRF_DODEFAULT;
-        }
-        HWND h = cd->hdr.hwndFrom;
-        RECT rc = cd->rc;
-        FillRect(cd->hdc, &rc, theme::Brush(pal_.chrome));
-        const bool checked = Button_GetCheck(h) == BST_CHECKED;
-        const bool disabled = !IsWindowEnabled(h);
-        const int box = FontLineHeight(h, font_) * 4 / 5;
-        RECT mark{rc.left, rc.top + (rc.bottom - rc.top - box) / 2, rc.left + box, 0};
-        mark.bottom = mark.top + box;
-        if (HTHEME theme = OpenThemeData(h, L"Button")) {
-            const int base = checked ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL;
-            const int state = base + (disabled ? 3 : (cd->uItemState & CDIS_SELECTED) ? 2 : (cd->uItemState & CDIS_HOT) ? 1 : 0);
-            DrawThemeBackground(theme, cd->hdc, BP_CHECKBOX, state, &mark, nullptr);
-            CloseThemeData(theme);
-        }
-        wchar_t text[200]{};
-        GetWindowTextW(h, text, 200);
-        rc.left = mark.right + box / 3;
-        HGDIOBJ old = SelectObject(cd->hdc, font_);
-        SetBkMode(cd->hdc, TRANSPARENT);
-        SetTextColor(cd->hdc, disabled ? pal_.subtext : pal_.text);
-        DrawTextW(cd->hdc, text, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        if (cd->uItemState & CDIS_FOCUS) {
-            DrawFocusRect(cd->hdc, &rc);
-        }
-        SelectObject(cd->hdc, old);
-        return CDRF_SKIPDEFAULT;
-    }
-
     LRESULT OnNotify(NMHDR* hdr) {
         if (hdr->hwndFrom != list_) {
             return hdr->code == NM_CUSTOMDRAW && hdr->idFrom >= kIdSubfolders && hdr->idFrom <= kIdShowSame
-                       ? DrawCheckBox(reinterpret_cast<NMCUSTOMDRAW*>(hdr))
+                       ? DrawDialogCheckBox(reinterpret_cast<NMCUSTOMDRAW*>(hdr), pal_, font_)
                        : 0;
         }
         switch (hdr->code) {

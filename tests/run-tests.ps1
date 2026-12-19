@@ -1,5 +1,7 @@
 ﻿# Builds and runs the test benches: FileOpsTest (file operations), ToolsTest (hashes, programs), ArchiveTest,
-# SyncTest (folder synchronization, media columns, scripts) and ListTest (sorting, search, date filter).
+# SyncTest (folder synchronization, media columns, scripts), ListTest (sorting, search, date filter),
+# RenameTest (batch rename), ViewTest (folder views, address bar, photo layout, menu messages),
+# AnimationTest (animated WebP and GIF) and VideoTest.
 # Usage: powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-OtherVolume E:\]
 #   -OtherVolume: folder on another volume, to test copy/move between volumes.
 # The tests create random files in %TEMP%, check their SHA-256 hashes, then clean up.
@@ -15,16 +17,30 @@ New-Item -ItemType Directory $out -Force | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-# Five test programs, built and run at the same time.
+# Test programs, built and run at the same time.
 $opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /Od /MP /DFILEOPS_TEST /I`"$src`""
-$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib propsys.lib"
+$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib propsys.lib windowscodecs.lib"
 $programs = [ordered]@{
-    FileOpsTest = 'FileOps.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    FileOpsTest = 'FileOps.cpp', 'RenamePlan.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     ListTest    = 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     ToolsTest   = 'Tools.cpp', 'UpdateCheck.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    SyncTest    = 'FolderSync.cpp', 'FileOps.cpp', 'Tools.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    SyncTest    = 'FolderSync.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    RenameTest  = 'RenamePlan.cpp', 'FileOps.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ViewTest    = 'FolderViews.cpp', 'Breadcrumb.cpp', 'PhotoLayout.cpp', 'PictureLoader.cpp', 'MenuHost.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    AnimationTest = 'Animation.cpp', 'VideoSource.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    VideoTest   = 'VideoPlayer.cpp', 'VideoSource.cpp', 'Animation.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
 }
+# For ViewTest: a picture taken with the camera held upright (EXIF orientation 6).
+Add-Type -AssemblyName System.Drawing
+$env:NE_TEST_TURNED = Join-Path $out 'turned.jpg'
+$picture = New-Object System.Drawing.Bitmap 60, 40
+$tag = [Runtime.Serialization.FormatterServices]::GetUninitializedObject([System.Drawing.Imaging.PropertyItem])
+$tag.Id = 0x112; $tag.Type = 3; $tag.Len = 2; $tag.Value = [byte[]](6, 0)
+$picture.SetPropertyItem($tag)
+$picture.Save($env:NE_TEST_TURNED, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+$picture.Dispose()
+
 $builds = foreach ($name in $programs.Keys) {
     $exe = Join-Path $out "$name.exe"
     if (Test-Path $exe) { Remove-Item $exe -Force }  # a failed build must never run an old program

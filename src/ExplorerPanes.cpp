@@ -79,6 +79,7 @@ void ExplorerWindow::ComparePanes() {
         }
         if (!found.empty()) {
             ListView_EnsureVisible(list, found.front(), FALSE);
+            panes_[i].photos.EnsureVisible(found.front());
         }
         count[i] = found.size();
     }

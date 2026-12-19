@@ -19,11 +19,14 @@ public:
     WorkQueue(const WorkQueue&) = delete;
     WorkQueue& operator=(const WorkQueue&) = delete;
 
-    bool Start(int threads, std::function<void(const Request&)> handle) {
+    // finish: called by each thread before it ends, to release its COM objects.
+    bool Start(int threads, std::function<void(const Request&)> handle, std::function<void()> finish = {}) {
         if (!threads_.empty()) {
             return true;
         }
+        state_ = std::make_shared<State>();  // after Stop, the previous threads can still hold the old one
         state_->handle = std::move(handle);
+        state_->finish = std::move(finish);
         for (int i = 0; i < threads; ++i) {
             // Each thread keeps its own reference to the state: it can briefly outlive the object
             // if a request blocks (network share) at shutdown.
@@ -84,6 +87,7 @@ private:
         CONDITION_VARIABLE cv = CONDITION_VARIABLE_INIT;
         std::deque<Request> queue;
         std::function<void(const Request&)> handle;
+        std::function<void()> finish;
         bool stop = false;
     };
 
@@ -104,6 +108,9 @@ private:
             s.queue.pop_back();
             ReleaseSRWLockExclusive(&s.lock);
             s.handle(request);
+        }
+        if (s.finish) {
+            s.finish();
         }
         if (SUCCEEDED(co)) {
             CoUninitialize();

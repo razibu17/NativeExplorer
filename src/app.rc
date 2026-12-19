@@ -80,15 +80,22 @@ BEGIN
     END
     POPUP "&View"
     BEGIN
+        MENUITEM "Photos\tCtrl+Shift+0", IDM_VIEW_PHOTOS
+        MENUITEM "Extra large icons\tCtrl+Shift+1", IDM_VIEW_XLARGE
         MENUITEM "Large icons\tCtrl+Shift+2", IDM_VIEW_LARGE
         MENUITEM "Medium icons\tCtrl+Shift+3", IDM_VIEW_MEDIUM
         MENUITEM "Small icons\tCtrl+Shift+4", IDM_VIEW_SMALL
         MENUITEM "List\tCtrl+Shift+5", IDM_VIEW_LIST
         MENUITEM "Details\tCtrl+Shift+6", IDM_VIEW_DETAILS
         MENUITEM SEPARATOR
+        MENUITEM "Remember the view of each folder", IDM_REMEMBER_VIEWS
+        MENUITEM "Use this view for all folders", IDM_VIEW_FOR_ALL
+        MENUITEM "Forget folder views", IDM_FORGET_VIEWS
+        MENUITEM SEPARATOR
         MENUITEM "Folder tree\tCtrl+Shift+E", IDM_TOGGLE_TREE
         MENUITEM "Dual pane\tF9", IDM_TOGGLE_DUAL
         MENUITEM "Preview pane\tAlt+P", IDM_TOGGLE_PREVIEW
+        MENUITEM "Large preview\tSpace", IDM_QUICK_VIEW
         MENUITEM "Hidden files\tCtrl+H", IDM_TOGGLE_HIDDEN
         MENUITEM "Calculate folder sizes\tCtrl+Shift+S", IDM_FOLDER_SIZES
         MENUITEM SEPARATOR
@@ -195,15 +202,22 @@ BEGIN
     END
     POPUP "&Affichage"
     BEGIN
+        MENUITEM "Photos\tCtrl+Maj+0", IDM_VIEW_PHOTOS
+        MENUITEM "Très grandes icônes\tCtrl+Maj+1", IDM_VIEW_XLARGE
         MENUITEM "Grandes icônes\tCtrl+Maj+2", IDM_VIEW_LARGE
         MENUITEM "Icônes moyennes\tCtrl+Maj+3", IDM_VIEW_MEDIUM
         MENUITEM "Petites icônes\tCtrl+Maj+4", IDM_VIEW_SMALL
         MENUITEM "Liste\tCtrl+Maj+5", IDM_VIEW_LIST
         MENUITEM "Détails\tCtrl+Maj+6", IDM_VIEW_DETAILS
         MENUITEM SEPARATOR
+        MENUITEM "Se souvenir de l'affichage de chaque dossier", IDM_REMEMBER_VIEWS
+        MENUITEM "Utiliser cet affichage pour tous les dossiers", IDM_VIEW_FOR_ALL
+        MENUITEM "Oublier les affichages des dossiers", IDM_FORGET_VIEWS
+        MENUITEM SEPARATOR
         MENUITEM "Arborescence des dossiers\tCtrl+Maj+E", IDM_TOGGLE_TREE
         MENUITEM "Double panneau\tF9", IDM_TOGGLE_DUAL
         MENUITEM "Volet d'aperçu\tAlt+P", IDM_TOGGLE_PREVIEW
+        MENUITEM "Grand aperçu\tEspace", IDM_QUICK_VIEW
         MENUITEM "Fichiers cachés\tCtrl+H", IDM_TOGGLE_HIDDEN
         MENUITEM "Calculer la taille des dossiers\tCtrl+Maj+S", IDM_FOLDER_SIZES
         MENUITEM SEPARATOR
@@ -299,6 +313,8 @@ BEGIN
     VK_F9,      IDM_TOGGLE_DUAL,      VIRTKEY
     "E",        IDM_TOGGLE_TREE,      VIRTKEY, CONTROL, SHIFT
     "P",        IDM_TOGGLE_PREVIEW,   VIRTKEY, ALT
+    "0",        IDM_VIEW_PHOTOS,      VIRTKEY, CONTROL, SHIFT
+    "1",        IDM_VIEW_XLARGE,      VIRTKEY, CONTROL, SHIFT
     "2",        IDM_VIEW_LARGE,       VIRTKEY, CONTROL, SHIFT
     "3",        IDM_VIEW_MEDIUM,      VIRTKEY, CONTROL, SHIFT
     "4",        IDM_VIEW_SMALL,       VIRTKEY, CONTROL, SHIFT

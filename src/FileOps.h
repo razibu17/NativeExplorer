@@ -17,6 +17,7 @@ enum class FileOpKind {
     Delete,    // sources permanently deleted (Shell confirmation)
     MoveBack,  // items: src -> destDir/newName (undo of a move or rename)
     Restore,   // items: Recycle Bin item (pidl) -> destDir/newName (undo of a move to the Recycle Bin)
+    Rename,    // items: src -> newName in the same folder (batch rename and its undo)
     Sync,      // items: copy src -> destDir/newName, or recycle src (folder synchronization)
 };
 
@@ -39,7 +40,7 @@ struct FileOpItem {
     bool remove = false;       // send src to the Recycle Bin instead of copying it
 };
 
-enum class UndoType { None, RecycleCreated, MoveBack, Restore };
+enum class UndoType { None, RecycleCreated, MoveBack, Restore, Rename };
 
 // What the undo entry describes; the menu text is built from it in the current GUI language.
 enum class UndoLabel { Copy, Move, Delete, Rename, Extract, Compress };
@@ -75,7 +76,10 @@ struct FileOpResult {
     bool nothingToDo = false;
     UndoRecord undo;
     UndoRecord undoRemoved;              // Sync: the recycled files (undo holds the copies)
-    size_t changed = 0;                  // Sync: files skipped because they changed since the comparison
+    size_t changed = 0;                  // Sync: files skipped because they changed since the comparison.
+                                         // Rename: items not renamed (name taken meanwhile, refused…)
+    std::vector<std::pair<std::wstring, std::wstring>> renamed;         // Rename: old and final paths
+    std::vector<std::pair<std::wstring, std::wstring>> renamedFolders;  // Rename: every step, in the order done
     size_t notRemoved = 0;               // Sync: files kept because not every copy succeeded
     std::vector<std::wstring> removed;   // items that left their location (moved/deleted)
     std::vector<std::wstring> affected;  // folders whose contents changed
@@ -84,6 +88,9 @@ struct FileOpResult {
 // Removes sources that would have no effect (moving into their own folder, a folder into itself).
 std::vector<std::wstring> FilterSources(FileOpKind kind, const std::vector<std::wstring>& sources,
                                         const std::wstring& destDir);
+
+// Path of an item after the renames, done in this order, of that item or of folders that contain it.
+std::wstring PathAfterRenames(const std::wstring& path, const std::vector<std::pair<std::wstring, std::wstring>>& renamed);
 
 class FileOpManager {
 public:
