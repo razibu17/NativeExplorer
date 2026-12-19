@@ -1,5 +1,14 @@
 #include "ShellOps.h"
 
+#include "DateFilter.h"
+#include "Sorting.h"
+
+#include <winioctl.h>
+
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 #include <cstring>
 #include <cwctype>
 #include <regex>
@@ -83,16 +92,11 @@ int GetRealIconIndex(const std::wstring& path) {
     return sfi.iIcon;
 }
 
-std::wstring GetTypeName(const std::wstring& path, bool isDir, DWORD attributes) {
-    SHFILEINFOW sfi{};
-    const DWORD attr = attributes ? attributes : (isDir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL);
-    SHGetFileInfoW(path.c_str(), attr, &sfi, sizeof(sfi), SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES);
-    return sfi.szTypeName;
-}
-
-void FillShellInfo(FileItem& item, bool onDisk) {
+bool FillShellInfo(FileItem& item, bool onDisk, bool cachedOnly) {
     std::wstring key = item.isDir ? L"<dir>" : Lower(PathFindExtensionW(item.name.c_str()));
-    const bool perFile = !item.isDir && onDisk && NeedsPerFileIcon(key);
+    // Online-only files (OneDrive…) keep the icon of their type: reading theirs would download them.
+    constexpr DWORD kOnline = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    item.ownIcon = !item.isDir && onDisk && !(item.attributes & kOnline) && NeedsPerFileIcon(key);
 
     bool found = false;
     AcquireSRWLockShared(&g_cacheLock);
@@ -105,19 +109,21 @@ void FillShellInfo(FileItem& item, bool onDisk) {
     ReleaseSRWLockShared(&g_cacheLock);
 
     if (!found) {
-        const DWORD attr = item.isDir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-        item.iconIndex = GetFileIconIndex(item.path, item.isDir, attr);
-        item.typeName = GetTypeName(item.path, item.isDir, attr);
+        if (cachedOnly) {
+            static const int plain = GetFileIconIndex(L"file", false, FILE_ATTRIBUTE_NORMAL);
+            item.iconIndex = plain;
+            return false;
+        }
+        SHFILEINFOW sfi{};
+        SHGetFileInfoW(item.path.c_str(), item.isDir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, &sfi, sizeof(sfi),
+                       SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES);
+        item.iconIndex = sfi.iIcon;
+        item.typeName = sfi.szTypeName;
         AcquireSRWLockExclusive(&g_cacheLock);
         (*g_infoCache)[key] = {item.iconIndex, item.typeName};
         ReleaseSRWLockExclusive(&g_cacheLock);
     }
-    if (perFile) {
-        SHFILEINFOW sfi{};
-        if (SHGetFileInfoW(item.path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | SHGFI_SMALLICON)) {
-            item.iconIndex = sfi.iIcon;
-        }
-    }
+    return true;
 }
 
 bool OpenPath(const std::wstring& path, bool isDir) {
@@ -126,6 +132,8 @@ bool OpenPath(const std::wstring& path, bool isDir) {
     sei.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_DDEWAIT;
     sei.lpVerb = isDir ? L"explore" : nullptr;  // nullptr = default verb (like a double-click in Explorer)
     sei.lpFile = path.c_str();
+    const std::wstring folder = ParentPath(path);  // programs start in their own folder, as from Explorer
+    sei.lpDirectory = folder.empty() ? nullptr : folder.c_str();
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) {
         sei.lpVerb = L"open";
@@ -595,6 +603,9 @@ struct NameMatcher::Impl {
     bool hasSize = false;            // "size:": range [minSize, maxSize] in bytes
     std::uint64_t minSize = 0;
     std::uint64_t maxSize = UINT64_MAX;
+    bool hasDate = false;            // "date:": modified from minDate (included) to maxDate (excluded)
+    std::uint64_t minDate = 0;
+    std::uint64_t maxDate = UINT64_MAX;
 };
 
 namespace {
@@ -726,7 +737,7 @@ bool KeyIs(const std::wstring& token, const wchar_t* key, std::wstring* value) {
 NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::make_unique<Impl>()) {
     impl_->regex = regex;
     std::wstring q = query.substr(0, 200);
-    // "ext:" and "size:" / "taille:" options, anywhere in the query (separated by
+    // "ext:", "size:" / "taille:" and "date:" options, anywhere in the query (separated by
     // spaces): removed from the query; the rest is the name pattern.
     {
         std::wstring rest;
@@ -768,6 +779,15 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
                         return;
                     }
                     impl_->hasSize = true;
+                } else if (KeyIs(token, L"date:", &value)) {
+                    FILETIME now{};
+                    GetSystemTimeAsFileTime(&now);
+                    if (!ParseDateFilter(value, now, &impl_->minDate, &impl_->maxDate)) {
+                        error_ = Fmt(S::ErrDateFmt, value.c_str());
+                        empty_ = false;  // invalid query: matches nothing
+                        return;
+                    }
+                    impl_->hasDate = true;
                 } else {
                     rest += token;
                     i = end;
@@ -787,7 +807,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
         }
         q = rest;
     }
-    const bool hasOptions = !impl_->exts.empty() || impl_->hasSize;
+    const bool hasOptions = !impl_->exts.empty() || impl_->hasSize || impl_->hasDate;
     // Type prefix: "file:" / "fichier:" = files only, "dir:" / "dossier:" = folders
     // only (case-insensitive, spaces allowed after the colon).
     const size_t lead = q.find_first_not_of(L' ');
@@ -851,7 +871,7 @@ NameMatcher::NameMatcher(const std::wstring& query, bool regex) : impl_(std::mak
 
 NameMatcher::~NameMatcher() = default;
 
-bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size) const {
+bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size, const FILETIME* modified) const {
     if (empty_) {
         return true;
     }
@@ -860,6 +880,12 @@ bool NameMatcher::Match(const wchar_t* name, bool isDir, std::uint64_t size) con
     }
     if ((kind_ == Kind::Files && isDir) || (kind_ == Kind::Dirs && !isDir)) {
         return false;
+    }
+    if (impl_->hasDate) {
+        const std::uint64_t date = modified ? FileTimeValue(*modified) : 0;
+        if (date == 0 || date < impl_->minDate || date >= impl_->maxDate) {
+            return false;
+        }
     }
     if (!impl_->exts.empty() || impl_->hasSize) {
         if (isDir) {
@@ -929,6 +955,7 @@ std::vector<FileItem> EnumerateDirectory(const std::wstring& path, bool showHidd
         item.attributes = fd.dwFileAttributes;
         item.size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
         item.modified = fd.ftLastWriteTime;
+        item.created = fd.ftCreationTime;
         item.location = path;
         items.push_back(std::move(item));
     } while (FindNextFileW(h, &fd));
@@ -936,25 +963,55 @@ std::vector<FileItem> EnumerateDirectory(const std::wstring& path, bool showHidd
     return items;
 }
 
-void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showHidden, const std::atomic<bool>& cancel,
-                size_t maxResults, const std::function<void(std::vector<FileItem>&&)>& emit, SearchStats* stats) {
-    std::vector<std::wstring> stack;  // explicit stack: no recursion => no stack overflow
-    stack.push_back(root);
+namespace {
+
+// Several folders at once only help where the disk has no head to move: 4 threads on a local drive
+// known to have no seek penalty, 1 anywhere else.
+int SearchThreads(const std::wstring& root) {
+    if (root.size() < 3 || root[1] != L':' || GetDriveTypeW(root.substr(0, 3).c_str()) != DRIVE_FIXED) {
+        return 1;
+    }
+    const std::wstring device = L"\\\\.\\" + root.substr(0, 2);
+    HANDLE h = CreateFileW(device.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 1;
+    }
+    STORAGE_PROPERTY_QUERY query{};
+    query.PropertyId = StorageDeviceSeekPenaltyProperty;
+    query.QueryType = PropertyStandardQuery;
+    DEVICE_SEEK_PENALTY_DESCRIPTOR answer{};
+    DWORD bytes = 0;
+    const bool known = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), &answer, sizeof(answer),
+                                       &bytes, nullptr) &&
+                       bytes >= sizeof(answer);
+    CloseHandle(h);
+    const int cores = static_cast<int>(std::thread::hardware_concurrency());
+    return known && !answer.IncursSeekPenalty ? std::clamp(cores, 1, 4) : 1;
+}
+
+struct TreeSearch {
+    const NameMatcher& matcher;
+    const bool showHidden;
+    const std::atomic<bool>& cancel;
+    const size_t maxResults;
+    const std::function<void(std::vector<FileItem>&&)>& emit;
+    SearchStats* stats;
+
+    std::mutex lock;  // everything below, stats and emit
+    std::condition_variable wake;
+    std::vector<std::wstring> pending;  // folders to read
+    int busy = 0;                       // threads reading a folder
+    bool stop = false;
     std::vector<FileItem> batch;
     ULONGLONG lastEmit = GetTickCount64();
 
-    while (!stack.empty() && !cancel.load(std::memory_order_relaxed)) {
-        const std::wstring dir = std::move(stack.back());
-        stack.pop_back();
-        ++stats->scannedDirs;
-
+    void ReadFolder(const std::wstring& dir, std::vector<FileItem>* found, std::vector<std::wstring>* subdirs) const {
         WIN32_FIND_DATAW fd{};
         HANDLE h = FindFirstFileExW(JoinPath(dir, L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
                                     FIND_FIRST_EX_LARGE_FETCH);
         if (h == INVALID_HANDLE_VALUE) {
-            continue;
+            return;
         }
-        std::vector<std::wstring> subdirs;
         do {
             if (cancel.load(std::memory_order_relaxed)) {
                 break;
@@ -962,50 +1019,102 @@ void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showH
             if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
                 continue;
             }
-            const bool hidden = (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0;
-            if (hidden && !showHidden) {
+            if (!showHidden && (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) {
                 continue;
             }
             const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            const bool reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-            const std::wstring full = JoinPath(dir, fd.cFileName);
-            const std::uint64_t fileSize = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
-            if (matcher.Match(fd.cFileName, isDir, fileSize)) {
+            const std::uint64_t size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+            if (found->size() < maxResults && matcher.Match(fd.cFileName, isDir, size, &fd.ftLastWriteTime)) {
                 FileItem item;
                 item.name = fd.cFileName;
-                item.path = full;
+                item.path = JoinPath(dir, fd.cFileName);
                 item.isDir = isDir;
                 item.attributes = fd.dwFileAttributes;
-                item.size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+                item.size = size;
                 item.modified = fd.ftLastWriteTime;
+                item.created = fd.ftCreationTime;
                 item.location = dir;
+                item.sortKey = NameSortKey(item.name);
                 FillShellInfo(item);
-                batch.push_back(std::move(item));
-                if (++stats->found >= maxResults) {
-                    stats->truncated = true;
-                    break;
-                }
+                found->push_back(std::move(item));
             }
-            if (isDir && !reparse) {
-                subdirs.push_back(full);
+            if (isDir && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                subdirs->push_back(JoinPath(dir, fd.cFileName));
             }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
-        if (stats->truncated) {
-            break;
-        }
-        for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) {
-            stack.push_back(std::move(*it));
-        }
-        // Also emits empty batches: they are used to show progress.
-        if (batch.size() >= 256 || GetTickCount64() - lastEmit > 150) {
-            emit(std::move(batch));
-            batch.clear();
-            lastEmit = GetTickCount64();
+    }
+
+    void Work() {
+        std::unique_lock guard(lock);
+        for (;;) {
+            wake.wait(guard, [this] { return stop || !pending.empty() || busy == 0; });
+            if (stop || pending.empty() || cancel.load(std::memory_order_relaxed)) {
+                stop = true;  // nothing left to read, limit reached or cancelled
+                wake.notify_all();
+                return;
+            }
+            const std::wstring dir = std::move(pending.back());
+            pending.pop_back();
+            ++stats->scannedDirs;
+            ++busy;
+            guard.unlock();
+            std::vector<FileItem> found;
+            std::vector<std::wstring> subdirs;
+            ReadFolder(dir, &found, &subdirs);
+            guard.lock();
+            --busy;
+            if (!stop) {
+                for (auto& item : found) {
+                    batch.push_back(std::move(item));
+                    if (++stats->found >= maxResults) {
+                        stats->truncated = true;
+                        stop = true;
+                        break;
+                    }
+                }
+                for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) {
+                    pending.push_back(std::move(*it));
+                }
+                // Also emits empty batches: they are used to show progress.
+                if (batch.size() >= 256 || GetTickCount64() - lastEmit > 150) {
+                    emit(std::move(batch));
+                    batch.clear();
+                    lastEmit = GetTickCount64();
+                }
+            }
+            wake.notify_all();
         }
     }
-    if (!batch.empty()) {
-        emit(std::move(batch));
+};
+
+}  // namespace
+
+void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showHidden, const std::atomic<bool>& cancel,
+                size_t maxResults, const std::function<void(std::vector<FileItem>&&)>& emit, SearchStats* stats,
+                int threads) {
+    TreeSearch search{matcher, showHidden, cancel, maxResults, emit, stats};
+    search.pending.push_back(root);
+    std::vector<std::thread> helpers;
+    for (int i = threads > 0 ? threads : SearchThreads(root); i > 1; --i) {
+        try {
+            helpers.emplace_back([&search] {
+                const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                search.Work();
+                if (SUCCEEDED(co)) {
+                    CoUninitialize();
+                }
+            });
+        } catch (const std::system_error&) {
+            break;  // fewer threads
+        }
+    }
+    search.Work();
+    for (auto& t : helpers) {
+        t.join();
+    }
+    if (!search.batch.empty()) {
+        emit(std::move(search.batch));
     }
 }
 

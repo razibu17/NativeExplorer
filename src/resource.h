@@ -2,10 +2,10 @@
 
 // Application version (shown in the "?" menu and the About box).
 #define APP_VERSION_MAJOR       0
-#define APP_VERSION_MINOR       4
-#define APP_VERSION_PATCH       1
-#define APP_VERSION_STR         "0.4.1"
-#define APP_VERSION_WSTR        L"0.4.1"
+#define APP_VERSION_MINOR       5
+#define APP_VERSION_PATCH       0
+#define APP_VERSION_STR         "0.5"
+#define APP_VERSION_WSTR        L"0.5"
 
 #define IDI_APP                 1
 #define IDR_ACCEL               2
@@ -100,6 +100,20 @@
 #define IDM_EDIT_FILE           2248
 #define IDM_HASH                2249
 #define IDM_CHECK_ARCHIVERS     2250
+#define IDM_SWAP_PANES          2251
+#define IDM_SAME_FOLDER         2252
+#define IDM_COMPARE_PANES       2253
+#define IDM_SYNC_PANES          2254
+// Media columns: automatic, always, never (same order as ColumnShow in ExplorerWindow.h).
+#define IDM_COL_DIM_AUTO        2255
+#define IDM_COL_DIM_SHOW        2256
+#define IDM_COL_DIM_HIDE        2257
+#define IDM_COL_DUR_AUTO        2258
+#define IDM_COL_DUR_SHOW        2259
+#define IDM_COL_DUR_HIDE        2260
+#define IDM_COL_CREATED         2261
+#define IDM_COL_ATTRIBUTES      2262
+#define IDM_REOPEN_TAB          2263
 #define IDR_MAINMENU_FR         4
 
 // Dialogs (texts are set by the code, in the GUI language)
@@ -123,3 +137,7 @@
 #define WM_TREE_CHILDREN        (WM_APP + 10)
 #define WM_ARCHIVE_DONE         (WM_APP + 11)
 #define WM_ARCHIVER_CHECK       (WM_APP + 12)
+#define WM_SYNC_START           (WM_APP + 13)
+#define WM_SYNC_DONE            (WM_APP + 14)
+#define WM_MEDIA_INFO           (WM_APP + 15)
+#define WM_ICON_DONE            (WM_APP + 16)

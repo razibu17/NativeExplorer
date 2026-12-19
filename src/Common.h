@@ -270,9 +270,16 @@ struct FileItem {
     DWORD attributes = 0;
     std::uint64_t size = 0;
     FILETIME modified{};
+    FILETIME created{};
+    std::string sortKey;   // see NameSortKey; empty = not computed yet
+    bool ownIcon = false;  // iconIndex is the one of the file type: the file has its own (see IconLoader)
     int iconIndex = 0;
     std::wstring typeName;
     std::wstring location;
     // Folder size computed on demand: 0 unknown, 1 computing, 2 known, 3 partial (access denied).
     int dirSizeState = 0;
+    // Pictures and videos, read on demand (see MediaInfo.h). 0 = unknown.
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint64_t durationMs = 0;
 };

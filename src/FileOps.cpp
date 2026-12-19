@@ -237,8 +237,151 @@ void AddAffected(FileOpResult& r, const std::wstring& dir) {
     r.affected.push_back(dir);
 }
 
+bool SameStamp(const FileStamp& a, const FileStamp& b) {
+    return a.exists == b.exists && (!a.exists || (a.size == b.size && CompareFileTime(&a.time, &b.time) == 0));
+}
+
+void Perform(IFileOperation* op, FileOpResult& r, const std::vector<std::wstring>& topLevel) {
+    auto* sink = new ProgressSink(&r, topLevel);
+    DWORD cookie = 0;
+    const bool advised = SUCCEEDED(op->Advise(sink, &cookie));
+    TRACE(L"  Perform kind=%d\n", (int)r.request.kind);
+    r.hr = op->PerformOperations();
+    TRACE(L"  Perform done hr=%08X\n", (unsigned)r.hr);
+    BOOL aborted = FALSE;
+    op->GetAnyOperationsAborted(&aborted);
+    r.aborted = aborted != FALSE;
+    if (advised) {
+        op->Unadvise(cookie);
+    }
+    sink->Finalize();
+    sink->Release();
+}
+
+// Folder synchronization: the copies first, then the deletions, only if every copy is in place.
+void RunSync(FileOpResult& r) {
+    const FileOpRequest& req = r.request;
+    // As for the other operations: conflicts and errors are always shown, nothing is confirmed silently.
+    DWORD flags = FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT | FOF_ALLOWUNDO;
+#ifdef FILEOPS_TEST
+    flags |= FOF_NOCONFIRMATION;  // automated test bench only, never in the application
+#endif
+    ComPtr<IFileOperation> copy;
+    ComPtr<IFileOperation> remove;
+    if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(copy.Put()))) || !copy ||
+        FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(remove.Put()))) || !remove) {
+        r.hr = E_FAIL;
+        return;
+    }
+    copy->SetOperationFlags(flags);
+    remove->SetOperationFlags(flags | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING);
+
+    bool allCopied = true;
+    std::vector<const FileOpItem*> copies;
+    std::vector<std::wstring> top;
+    std::unordered_set<std::wstring> existing;  // replaced files: undoing must not recycle them
+    ComPtr<IShellItem> dest;
+    std::wstring destDir;
+    for (const auto& it : req.items) {
+        if (it.remove) {
+            continue;
+        }
+        const std::wstring target = JoinPath(it.destDir, it.newName);
+        if (!SameStamp(StampOf(it.src), it.from) || (it.to.exists ? !SameStamp(StampOf(target), it.to) : Exists(target))) {
+            ++r.changed;
+            allCopied = false;
+            continue;
+        }
+        if (!dest || it.destDir != destDir) {
+            dest.Reset();
+            destDir = it.destDir;
+            if (!Exists(destDir)) {
+                SHCreateDirectoryExW(nullptr, destDir.c_str(), nullptr);
+            }
+            if (FAILED(SHCreateItemFromParsingName(destDir.c_str(), nullptr, IID_PPV_ARGS(dest.Put())))) {
+                dest.Reset();
+            }
+            AddAffected(r, destDir);
+            AddAffected(r, ParentPath(destDir));
+        }
+        ComPtr<IShellItem> item;
+        if (!dest || FAILED(SHCreateItemFromParsingName(it.src.c_str(), nullptr, IID_PPV_ARGS(item.Put()))) || !item ||
+            FAILED(copy->CopyItem(item.Get(), dest.Get(), it.newName.c_str(), nullptr))) {
+            r.hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+            allCopied = false;
+            continue;
+        }
+        if (it.to.exists) {
+            existing.insert(LowerKey(target));
+            existing.insert(LowerKey(LongPath(target)));
+        }
+        copies.push_back(&it);
+        top.push_back(it.src);
+    }
+    if (!copies.empty()) {
+        const HRESULT before = r.hr;
+        Perform(copy.Get(), r, top);
+        if (SUCCEEDED(r.hr) && FAILED(before)) {
+            r.hr = before;
+        }
+        auto& made = r.undo.items;
+        made.erase(std::remove_if(made.begin(), made.end(),
+                                  [&](const FileOpItem& f) { return existing.count(LowerKey(f.src)) > 0; }),
+                   made.end());
+        r.undo.type = made.empty() ? UndoType::None : UndoType::RecycleCreated;
+        r.undo.label = UndoLabel::Copy;
+        // The progress reports are not enough (a conflict can be skipped): the files themselves are checked.
+        for (const FileOpItem* it : copies) {
+            const FileStamp now = StampOf(JoinPath(it->destDir, it->newName));
+            const bool written = !it->to.exists || it->from.size != it->to.size || !SameStamp(now, it->to);
+            if (!now.exists || now.size != it->from.size || !written) {
+                allCopied = false;
+            }
+        }
+        allCopied = allCopied && SUCCEEDED(r.hr) && !r.aborted;
+    }
+
+    int removals = 0;
+    top.clear();
+    for (const auto& it : req.items) {
+        if (!it.remove) {
+            continue;
+        }
+        if (!allCopied) {
+            ++r.notRemoved;
+            continue;
+        }
+        // Still the same file, and still missing on the other side.
+        if (!SameStamp(StampOf(it.src), it.from) || Exists(JoinPath(it.destDir, it.newName))) {
+            ++r.changed;
+            continue;
+        }
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(SHCreateItemFromParsingName(it.src.c_str(), nullptr, IID_PPV_ARGS(item.Put()))) && item &&
+            SUCCEEDED(remove->DeleteItem(item.Get(), nullptr))) {
+            ++removals;
+            top.push_back(it.src);
+            AddAffected(r, ParentPath(it.src));
+        }
+    }
+    if (removals) {
+        UndoRecord made = std::move(r.undo);
+        r.undo = UndoRecord{};
+        Perform(remove.Get(), r, top);
+        r.undoRemoved = std::move(r.undo);
+        r.undoRemoved.type = r.undoRemoved.items.empty() ? UndoType::None : UndoType::Restore;
+        r.undoRemoved.label = UndoLabel::Delete;
+        r.undo = std::move(made);
+    }
+    r.nothingToDo = copies.empty() && removals == 0;
+}
+
 void Run(FileOpResult& r) {
     const FileOpRequest& req = r.request;
+    if (req.kind == FileOpKind::Sync) {
+        RunSync(r);
+        return;
+    }
     ComPtr<IFileOperation> op;
     if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(op.Put()))) || !op) {
         r.hr = E_FAIL;
@@ -261,6 +404,7 @@ void Run(FileOpResult& r) {
         flags |= FOF_NOCONFIRMATION;  // automated test bench only, never in the application
 #endif
         break;
+    case FileOpKind::Sync:
     case FileOpKind::Delete:
         break;  // permanent delete: the Shell confirmation is still shown
     }
@@ -357,20 +501,7 @@ void Run(FileOpResult& r) {
         return;
     }
 
-    auto* sink = new ProgressSink(&r, topLevel);
-    DWORD cookie = 0;
-    const bool advised = SUCCEEDED(op->Advise(sink, &cookie));
-    TRACE(L"  Perform kind=%d queued=%d flags=%08X\n", (int)req.kind, queued, (unsigned)flags);
-    r.hr = op->PerformOperations();
-    TRACE(L"  Perform done hr=%08X\n", (unsigned)r.hr);
-    BOOL aborted = FALSE;
-    op->GetAnyOperationsAborted(&aborted);
-    r.aborted = aborted != FALSE;
-    if (advised) {
-        op->Unadvise(cookie);
-    }
-    sink->Finalize();
-    sink->Release();
+    Perform(op.Get(), r, topLevel);
 
     if (req.isUndo) {
         r.undo = UndoRecord{};
@@ -418,6 +549,17 @@ unsigned __stdcall Worker(void* p) {
 }
 
 }  // namespace
+
+FileStamp StampOf(const std::wstring& path) {
+    FileStamp s;
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d) && !(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        s.exists = true;
+        s.size = (static_cast<std::uint64_t>(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
+        s.time = d.ftLastWriteTime;
+    }
+    return s;
+}
 
 bool RemoveTree(const std::wstring& dir) {
     WIN32_FIND_DATAW fd{};

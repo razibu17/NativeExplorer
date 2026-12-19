@@ -4,11 +4,13 @@
 #include "Common.h"
 #include "DragDrop.h"
 #include "FileOps.h"
+#include "MediaInfo.h"
 #include "Preview.h"
 #include "ShellOps.h"
 #include "TabStrip.h"
 #include "Theme.h"
 #include "Thumbnails.h"
+#include "IconLoader.h"
 
 #include <deque>
 #include <unordered_map>
@@ -22,12 +24,28 @@ constexpr UINT kLastToolCommand = 0x82FF;
 
 enum class ViewMode { Large = 0, Medium = 1, Small = 2, List = 3, Details = 4 };
 
+// When a media column is shown.
+enum class ColumnShow { Auto = 0, Always = 1, Never = 2 };
+
 // Remembered selection (by path), restored after a refresh / tab switch.
 struct SelState {
     std::vector<std::wstring> selected;
     std::wstring focused;
     int top = -1;
     bool editFocused = false;  // start renaming the targeted item (new folder)
+};
+
+enum TreeKind { kTreeFavorites = 1, kTreeThisPC = 2, kTreeFolder = 3, kTreeLoading = 4 };
+
+// What Ctrl+Shift+T brings back.
+struct ClosedTab {
+    int pane = 0;
+    std::wstring path;
+    std::vector<std::wstring> history;
+    size_t historyIndex = 0;
+    int sortCol = 0;
+    bool sortAsc = true;
+    ViewMode view = ViewMode::Details;
 };
 
 struct Tab {
@@ -81,6 +99,12 @@ struct Tab {
     std::uint64_t sizeGen = 0;
     std::shared_ptr<std::atomic<bool>> sizeCancel;
 
+    // Dimensions and duration, read in the background (key: MediaKey).
+    std::unordered_map<std::wstring, MediaInfo> media;
+    bool hasMedia = false;  // the folder contains pictures or videos
+    std::uint64_t mediaGen = 0;
+    std::shared_ptr<std::atomic<bool>> mediaCancel;
+
     SelState saved;
     bool hasSaved = false;
 
@@ -94,6 +118,7 @@ struct Tab {
     bool navBack = false;
     bool navAddHistory = false;
     std::wstring navSelect;
+    std::wstring navGone;          // the folder has disappeared: looking for the nearest parent
     std::vector<size_t> navHistoryIndices;  // history index of each candidate sent to the thread
 };
 
@@ -108,7 +133,8 @@ struct Pane {
     int active = 0;
     IDropTarget* dropTarget = nullptr;
     int dropHighlight = -1;
-    bool searchColumns = false;
+    std::vector<int> columns;             // kCol… shown, in list index order
+    std::unordered_map<int, int> widths;  // width of the columns that are hidden again
     int appliedView = -1;
     RECT rcTabs{};
     RECT rcList{};
@@ -123,6 +149,10 @@ struct Pane {
 };
 
 inline constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
+
+// Lists of strings in the registry (tabs, favorites).
+std::vector<std::wstring> RegReadMulti(HKEY key, const wchar_t* name, size_t maxCount);
+void RegWriteMulti(HKEY key, const wchar_t* name, const std::vector<std::wstring>& values);
 
 // Weekly check of the 7-Zip and WinRAR versions: user's choice (0 = not asked yet)...
 inline constexpr DWORD kCheckOn = 1;
@@ -194,6 +224,7 @@ private:
     void SetActivePane(int index, bool focusList);
     Tab* NewTab(int paneIndex, const std::wstring& path, bool activate);
     void CloseTab(int paneIndex, int tabIndex);
+    void ReopenTab();
     void SelectTab(int paneIndex, int tabIndex);
     void ShowTab(int paneIndex);
     void UpdateTabStrip(int paneIndex);
@@ -208,7 +239,8 @@ private:
     void NavigateTab(Tab& tab, const std::wstring& path, bool addHistory, const std::wstring& selectPath = {},
                      NavFileMode fileMode = NavFileMode::Open);
     void StartNavJob(Tab& tab, std::vector<std::wstring> candidates, bool history, bool addHistory,
-                     const std::wstring& selectPath, NavFileMode fileMode);
+                     const std::wstring& selectPath, NavFileMode fileMode, const std::wstring& gone = {});
+    void LeaveMissingFolder(Tab& tab);
     void OnNavResolved(LPARAM lParam);
     void CommitNavigation(int paneIndex, Tab& tab, const std::wstring& full, const std::wstring& archive, bool addHistory,
                           const std::wstring& selectPath);
@@ -224,14 +256,20 @@ private:
     void UpdateAddress();
     void UpdateNavButtons();
     void UpdateWatches();
+    bool ConcernsTabs(LONG event, const std::wstring& path) const;
 
     // List
     void InitList(HWND list);
     void ApplyView(int paneIndex);
     void EnsureColumns(int paneIndex);
+    bool ShowsColumn(const Tab& tab, int column) const;
+    void ShowColumnMenu(POINT screenPt);
+    void SetColumnShow(int id);
+    void ToggleColumn(int id);
+    void StartMediaInfo(int paneIndex, Tab& tab);
+    void OnMediaInfo(LPARAM lParam);
     void UpdateSortHeader(int paneIndex);
     void ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState* restore);
-    void SortItems(Tab& tab);
     void ComputeCounts(Tab& tab);
     SelState CaptureSelection(int paneIndex);
     void RestoreSelection(int paneIndex, const SelState& state);
@@ -248,11 +286,14 @@ private:
 
     // Thumbnails
     bool UsesThumbnails(int paneIndex) const;
-    void EnsureThumbList(int paneIndex, int size);
+    void EnsureThumbList(int paneIndex, int size, int listKind);
     void ResetThumbs(int paneIndex);
     void CancelPendingThumbs(int paneIndex);
     int ImageFor(int paneIndex, const FileItem& item);
     int IconFor(int paneIndex, int systemIndex);
+    int SystemIcon(const FileItem& item);  // its own icon once it is loaded, the one of its type before
+    void OnIconDone(LPARAM lParam);
+    void RedrawImagesSoon();
     void OnThumbDone(LPARAM lParam);
 
     // Search
@@ -276,6 +317,12 @@ private:
     HTREEITEM FindChildByPath(HTREEITEM parent, const std::wstring& path);
     std::wstring TreeItemPath(HTREEITEM item) const;
 
+    // Pinned favorites (ExplorerFavorites.cpp)
+    void ReloadFavorites();
+    bool IsFavorite(const std::wstring& path);
+    void AddFavorite(const std::wstring& path);
+    bool ShowFavoriteMenu(HTREEITEM item, POINT screenPt);
+
     // Actions
     bool ListHasFocus() const;
     void OpenSelection();
@@ -292,6 +339,13 @@ private:
     void UpdateOpsState();
     void PushUndo(UndoRecord record);
     void UndoLast();
+
+    // Commands on both panes (ExplorerPanes.cpp)
+    bool TwoFolders();  // tells the user why not
+    void SwapPanes();
+    void SameFolderInOtherPane();
+    void ComparePanes();
+    void SyncPanes();
 
     // Other programs and secondary windows (ExplorerTools.cpp)
     std::vector<std::wstring> SelectedFiles(int paneIndex) const;
@@ -354,6 +408,10 @@ private:
     HWND btnPreview_ = nullptr;
     HWND btnTree_ = nullptr;
     ThumbnailLoader thumbs_;
+    IconLoader icons_;
+    std::unordered_map<std::wstring, int> fileIcons_;  // file key -> system icon index, -1 none, -2 pending
+    std::vector<std::wstring> pinned_;                 // favorites added by the user, as shown in the tree
+    std::deque<ClosedTab> closedTabs_;
     bool thumbRedrawPending_ = false;
     bool treeVisible_ = true;
     HWND tree_ = nullptr;
@@ -380,6 +438,10 @@ private:
     bool recursive_ = false;
     bool regex_ = false;
     ViewMode defaultView_ = ViewMode::Details;
+    ColumnShow showDimensions_ = ColumnShow::Auto;
+    ColumnShow showDuration_ = ColumnShow::Auto;
+    bool showCreated_ = false;
+    bool showAttributes_ = false;
     int treeWidth_ = 240;     // in logical pixels (96 dpi)
     int previewWidth_ = 320;  // same
     int paneRatio_ = 500;     // left pane share, in thousandths
@@ -407,7 +469,8 @@ private:
     std::wstring dragSourceDir_;
     std::vector<std::wstring> dragPaths_;
     ULONG notifyId_ = 0;
-    std::vector<std::wstring> watched_;
+    std::vector<std::wstring> watched_;    // folders of the tabs
+    std::vector<std::wstring> ancestors_;  // their parents: only to know when one of them disappears
     HTREEITEM pendingTreeNav_ = nullptr;
     HWND lastFocus_ = nullptr;  // control to refocus when the window is reactivated
     bool closePrompt_ = false;  // "close when the operations finish?" prompt is open

@@ -21,6 +21,13 @@ std::wstring QuoteArg(const std::wstring& arg);
 bool StartProgram(const std::wstring& exe, const std::vector<std::wstring>& args, const std::wstring& workDir,
                   HANDLE* process = nullptr);
 
+// Command that runs a .bat, .cmd or .ps1 file in a console that stays open afterwards, even if the script calls
+// "exit". False: not a script, or one that must go through the normal Windows launch (file from the Internet, so
+// that the Windows warning is kept; "%" in the path, which cmd.exe would expand).
+bool ScriptCommand(const std::wstring& path, std::wstring* exe, std::wstring* commandLine);
+// Runs the script in its own folder. False: nothing was started, use OpenPath.
+bool RunScript(const std::wstring& path);
+
 // Opens the files in an editor, with as few processes as the program allows.
 bool OpenInEditor(const std::wstring& exe, const std::vector<std::wstring>& files, bool oneFilePerProcess);
 

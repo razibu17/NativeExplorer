@@ -41,6 +41,13 @@ NE_STR(ColName, L"Name", L"Nom")
 NE_STR(ColModified, L"Date modified", L"Modifié le")
 NE_STR(ColType, L"Type", L"Type")
 NE_STR(ColSize, L"Size", L"Taille")
+NE_STR(ColDimensions, L"Dimensions", L"Dimensions")
+NE_STR(ColDuration, L"Length", L"Durée")
+NE_STR(ColumnAuto, L"Automatic (folders with pictures or videos)", L"Automatique (dossiers avec images ou vidéos)")
+NE_STR(ColumnShow, L"Always show", L"Toujours afficher")
+NE_STR(ColumnHide, L"Never show", L"Ne jamais afficher")
+NE_STR(ColCreated, L"Date created", L"Créé le")
+NE_STR(ColAttributes, L"Attributes", L"Attributs")
 NE_STR(ColFolder, L"Folder", L"Dossier")
 
 // --- Tree -----------------------------------------------------------------------------------------
@@ -53,6 +60,11 @@ NE_STR(FavDocuments, L"Documents", L"Documents")
 NE_STR(FavPictures, L"Pictures", L"Images")
 NE_STR(FavMusic, L"Music", L"Musique")
 NE_STR(FavVideos, L"Videos", L"Vidéos")
+NE_STR(FavAdd, L"Add to favorites", L"Ajouter aux favoris")
+NE_STR(FavRemove, L"Remove from favorites", L"Retirer des favoris")
+NE_STR(FavUp, L"Move up", L"Monter")
+NE_STR(FavDown, L"Move down", L"Descendre")
+NE_STR(FavAddedFmt, L"Added to favorites: %s", L"Ajouté aux favoris : %s")
 NE_STR(Loading, L"Loading…", L"Chargement…")
 
 // --- Window title and status bar ------------------------------------------------------------------
@@ -74,6 +86,53 @@ NE_STR(OpsRunningManyFmt, L"%d operations in progress", L"%d opérations en cour
 // --- Navigation -----------------------------------------------------------------------------------
 NE_STR(DriveNotReadyFmt, L"Drive %s not ready (no media inserted?)", L"Lecteur %s non prêt (aucun support inséré ?)")
 NE_STR(NotFoundFmt, L"Not found: %s — %s", L"Introuvable : %s — %s")
+NE_STR(FolderGoneFmt, L"“%s” no longer exists: nearest folder opened", L"« %s » n'existe plus : dossier le plus proche ouvert")
+
+// --- Panes: compare and synchronize ---------------------------------------------------------------
+NE_STR(NeedTwoPanes, L"Open the second pane first (F9)", L"Ouvrez d'abord le second panneau (F9)")
+NE_STR(NeedTwoFolders, L"Both panes must show a folder (not an archive or search results)",
+       L"Les deux panneaux doivent afficher un dossier (ni archive, ni résultats de recherche)")
+NE_STR(CompareSameFolder, L"Both panes show the same folder", L"Les deux panneaux affichent le même dossier")
+NE_STR(CompareNested, L"One of the folders is inside the other: they cannot be synchronized",
+       L"L'un des dossiers est dans l'autre : impossible de les synchroniser")
+NE_STR(CompareResultFmt, L"Newer, missing on the other side or different: %zu file(s) on the left, %zu on the right",
+       L"Plus récents, absents de l'autre côté ou différents : %zu fichier(s) à gauche, %zu à droite")
+NE_STR(CompareIdentical, L"The files of both folders have the same names, sizes and dates",
+       L"Les fichiers des deux dossiers ont les mêmes noms, tailles et dates")
+NE_STR(SyncTitle, L"Synchronize folders - Native Explorer", L"Synchroniser les dossiers - Native Explorer")
+NE_STR(SyncContent, L"Compare content", L"Comparer le contenu")
+NE_STR(SyncMirror, L"Mirror (right = left)", L"Miroir (droite = gauche)")
+NE_STR(SyncShowSame, L"Show identical files", L"Afficher les fichiers identiques")
+NE_STR(SyncLeftSize, L"Size (left)", L"Taille (gauche)")
+NE_STR(SyncLeftDate, L"Date (left)", L"Date (gauche)")
+NE_STR(SyncAction, L"Action", L"Action")
+NE_STR(SyncRightSize, L"Size (right)", L"Taille (droite)")
+NE_STR(SyncRightDate, L"Date (right)", L"Date (droite)")
+NE_STR(SyncCompare, L"Compare", L"Comparer")
+NE_STR(SyncRun, L"Synchronize…", L"Synchroniser…")
+NE_STR(SyncDeleteLeft, L"Delete left", L"Supprimer à gauche")
+NE_STR(SyncDeleteRight, L"Delete right", L"Supprimer à droite")
+NE_STR(SyncBlocked, L"(link or folder)", L"(lien ou dossier)")
+NE_STR(SyncLink, L"Link", L"Lien")
+NE_STR(SyncScanningFmt, L"Comparing…  %llu item(s)", L"Comparaison…  %llu élément(s)")
+NE_STR(SyncRunning, L"Synchronization in progress…", L"Synchronisation en cours…")
+NE_STR(SyncIdentical, L"The folders are identical", L"Les dossiers sont identiques")
+NE_STR(SyncCountsFmt, L"New: %zu   Replaced: %zu   Deleted: %zu   (%s to copy)",
+       L"Nouveaux : %zu   Remplacés : %zu   Supprimés : %zu   (%s à copier)")
+NE_STR(SyncUnreadFmt, L"%zu folder(s) could not be read and are left out", L"%zu dossier(s) illisible(s), laissé(s) de côté")
+NE_STR(SyncConfirmFmt, L"New files to copy: %zu\nFiles to replace: %zu\nFiles to delete: %zu\nTotal to copy: %s",
+       L"Nouveaux fichiers à copier : %zu\nFichiers à remplacer : %zu\nFichiers à supprimer : %zu\nTotal à copier : %s")
+NE_STR(SyncAsk, L"Synchronize?", L"Synchroniser ?")
+NE_STR(SyncNewerFmt, L"Warning: %zu file(s) will be replaced by an OLDER version.",
+       L"Attention : %zu fichier(s) seront remplacés par une version PLUS ANCIENNE.")
+NE_STR(SyncNoUndo, L"Ctrl+Z cannot bring back the replaced files. Windows asks before replacing them.",
+       L"Ctrl+Z ne peut pas rétablir les fichiers remplacés. Windows demande confirmation avant de les remplacer.")
+NE_STR(SyncRemoveNote, L"Deleted files go to the Recycle Bin. On a drive without one, Windows asks before deleting them for good.",
+       L"Les fichiers supprimés vont dans la Corbeille. Sur un lecteur sans Corbeille, Windows demande avant de les supprimer définitivement.")
+NE_STR(SyncChangedFmt, L"%zu file(s) changed since the comparison and were skipped.",
+       L"%zu fichier(s) modifié(s) depuis la comparaison ont été ignoré(s).")
+NE_STR(SyncNotRemovedFmt, L"%zu file(s) were not deleted, because not every copy was done.",
+       L"%zu fichier(s) n'ont pas été supprimé(s), car toutes les copies n'ont pas été faites.")
 
 // --- Drive dropdown -------------------------------------------------------------------------------
 NE_STR(DriveNoMedia, L"no media", L"aucun support")
@@ -210,6 +269,9 @@ NE_STR(ErrExtEmpty, L"The ext: option has no extension (example: ext:pdf or ext:
 NE_STR(ErrSizeFmt, L"Invalid size: “%s” (examples: size:>100MB, size:1MB-1GB, size:empty)",
        L"Taille invalide : « %s » (exemples : taille:>100Mo, taille:1Mo-1Go, taille:vide)")
 
+NE_STR(ErrDateFmt, L"Invalid date: “%s” (examples: date:today, date:7d, date:2026-12, date:>2026-01-31)",
+       L"Date invalide : « %s » (exemples : date:hier, date:7j, date:2026-12, date:>2026-01-31)")
+
 // --- Preview pane ---------------------------------------------------------------------------------
 NE_STR(PreviewSelect, L"Select a file to preview", L"Sélectionnez un fichier pour l'aperçu")
 NE_STR(PreviewFolder, L"Folder", L"Dossier")
@@ -235,9 +297,13 @@ NE_STR(HelpShortcuts,
        L"F5\t\t\tRefresh\n\n"
        L"TABS AND PANES\n"
        L"Ctrl+T / Ctrl+W\t\tNew tab / Close tab\n"
+       L"Ctrl+Shift+T\t\tReopen closed tab\n"
        L"Ctrl+Tab, Ctrl+Shift+Tab\tNext / previous tab\n"
        L"F9\t\t\tDual pane\n"
        L"Tab\t\t\tSwitch pane\n"
+       L"Ctrl+U\t\t\tSwap panes\n"
+       L"Ctrl+Shift+O\t\tSame folder in the other pane\n"
+       L"Shift+F2 / Ctrl+Shift+Y\tCompare / synchronize folders\n"
        L"Ctrl+Shift+E\t\tFolder tree\n"
        L"Alt+P\t\t\tPreview pane\n\n"
        L"FILES\n"
@@ -268,9 +334,13 @@ NE_STR(HelpShortcuts,
        L"F5\t\t\tActualiser\n\n"
        L"ONGLETS ET PANNEAUX\n"
        L"Ctrl+T / Ctrl+W\t\tNouvel onglet / Fermer l'onglet\n"
+       L"Ctrl+Maj+T\t\tRouvrir l'onglet fermé\n"
        L"Ctrl+Tab, Ctrl+Maj+Tab\tOnglet suivant / précédent\n"
        L"F9\t\t\tDouble panneau\n"
        L"Tab\t\t\tChanger de panneau\n"
+       L"Ctrl+U\t\t\tÉchanger les panneaux\n"
+       L"Ctrl+Maj+O\t\tMême dossier dans l'autre panneau\n"
+       L"Maj+F2 / Ctrl+Maj+Y\tComparer / synchroniser les dossiers\n"
        L"Ctrl+Maj+E\t\tArborescence\n"
        L"Alt+P\t\t\tVolet d'aperçu\n\n"
        L"FICHIERS\n"
@@ -306,14 +376,17 @@ NE_STR(HelpSearch,
        L"file:report\tfiles only (French alias: \"fichier:\")\n"
        L"dir:photo*\tfolders only (French alias: \"dossier:\")\n"
        L"dir:\t\tall folders\n\n"
-       L"OPTIONS (anywhere, can be combined, files only)\n"
+       L"OPTIONS (anywhere, can be combined)\n"
        L"ext:pdf\t\textension (several: ext:jpg,png)\n"
        L"size:>100MB\tlarger than 100 MB (also <, >=, <=)\n"
        L"size:1MB-1GB\tbetween two sizes\n"
        L"size:5MB\t\tfrom 5 MB up to 6 MB\n"
        L"size:empty\tempty files\n"
        L"Units: B, KB, MB, GB, TB (base 1024). French aliases: taille:, vide, o/Ko/Mo/Go/To.\n"
-       L"Example: report ext:pdf size:>1MB\n\n"
+       L"date:today\tmodified today (also yesterday, 7d, 2026, 2026-12, 2026-12-19)\n"
+       L"date:>2026-01-31\tafter this day (also <, >=, <=, and ranges: 2026-01..2026-03)\n"
+       L"ext: and size: only find files.\n"
+       L"Example: report ext:pdf size:>1MB date:7d\n\n"
        L"REGEX MODE (\".*\" button or Ctrl+Shift+R)\n"
        L"Case-insensitive ECMAScript regular expressions, searched in the name:\n"
        L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"
@@ -332,14 +405,17 @@ NE_STR(HelpSearch,
        L"fichier:rapport\tfichiers seulement (aussi « file: »)\n"
        L"dossier:photo*\tdossiers seulement (aussi « dir: »)\n"
        L"dossier:\t\ttous les dossiers\n\n"
-       L"OPTIONS (n'importe où, combinables, fichiers seulement)\n"
+       L"OPTIONS (n'importe où, combinables)\n"
        L"ext:pdf\t\textension (plusieurs : ext:jpg,png)\n"
        L"taille:>100Mo\tplus de 100 Mo (aussi <, >=, <=)\n"
        L"taille:1Mo-1Go\tentre deux tailles\n"
        L"taille:5Mo\tde 5 Mo à moins de 6 Mo\n"
        L"taille:vide\tfichiers vides\n"
        L"Unités : o, Ko, Mo, Go, To (base 1024). Aussi en anglais : size:, empty, B/KB/MB/GB/TB.\n"
-       L"Exemple : rapport ext:pdf taille:>1Mo\n\n"
+       L"date:hier\tmodifié hier (aussi aujourd'hui, 7j, 2026, 2026-12, 2026-12-19)\n"
+       L"date:>2026-01-31\taprès ce jour (aussi <, >=, <=, et plages : 2026-01..2026-03)\n"
+       L"ext: et taille: ne trouvent que des fichiers.\n"
+       L"Exemple : rapport ext:pdf taille:>1Mo date:7j\n\n"
        L"MODE REGEX (bouton « .* » ou Ctrl+Maj+R)\n"
        L"Expressions régulières ECMAScript, sans distinction de casse, cherchées dans le nom :\n"
        L"^IMG_\\d{4}\\.jpe?g$\tIMG_0001.jpg, img_1234.jpeg…\n"

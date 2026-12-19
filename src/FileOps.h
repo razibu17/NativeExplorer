@@ -17,13 +17,26 @@ enum class FileOpKind {
     Delete,    // sources permanently deleted (Shell confirmation)
     MoveBack,  // items: src -> destDir/newName (undo of a move or rename)
     Restore,   // items: Recycle Bin item (pidl) -> destDir/newName (undo of a move to the Recycle Bin)
+    Sync,      // items: copy src -> destDir/newName, or recycle src (folder synchronization)
 };
+
+// What was known of a file when the user decided what to do with it.
+struct FileStamp {
+    bool exists = false;
+    std::uint64_t size = 0;
+    FILETIME time{};
+};
+FileStamp StampOf(const std::wstring& path);  // folders and links do not count as files
 
 struct FileOpItem {
     std::wstring src;          // path of the item (MoveBack)
     std::wstring destDir;      // original folder to restore to
     std::wstring newName;      // original name
     std::vector<BYTE> pidl;    // absolute IDList of the item in the Recycle Bin (Restore)
+    // Sync only. A file that no longer matches its stamp is skipped.
+    FileStamp from = {};       // src
+    FileStamp to = {};         // destDir/newName
+    bool remove = false;       // send src to the Recycle Bin instead of copying it
 };
 
 enum class UndoType { None, RecycleCreated, MoveBack, Restore };
@@ -48,6 +61,7 @@ struct FileOpRequest {
     // Move of extracted files out of their temporary staging folder: the folder is removed at the
     // end, and undoing sends the new files to the Recycle Bin.
     std::wstring stagingDir;
+    HWND replyTo = nullptr;  // window told when the operation ends (WM_SYNC_DONE)
 };
 
 // Deletes a folder created by this application, with its content. Links inside it are removed, never followed.
@@ -60,6 +74,9 @@ struct FileOpResult {
     bool aborted = false;
     bool nothingToDo = false;
     UndoRecord undo;
+    UndoRecord undoRemoved;              // Sync: the recycled files (undo holds the copies)
+    size_t changed = 0;                  // Sync: files skipped because they changed since the comparison
+    size_t notRemoved = 0;               // Sync: files kept because not every copy succeeded
     std::vector<std::wstring> removed;   // items that left their location (moved/deleted)
     std::vector<std::wstring> affected;  // folders whose contents changed
 };

@@ -9,9 +9,10 @@
 HIMAGELIST GetShellImageList(int shil);
 int GetFileIconIndex(const std::wstring& path, bool isDir, DWORD attributes);
 int GetRealIconIndex(const std::wstring& path);  // reads the actual file (drives, special folders)
-std::wstring GetTypeName(const std::wstring& path, bool isDir, DWORD attributes);
-// Icon + type, cached per extension (thread-safe). onDisk = false: the path is never opened.
-void FillShellInfo(FileItem& item, bool onDisk = true);
+// Icon + type, cached per extension (thread-safe). The file is never opened: sets ownIcon if it has an icon
+// of its own. onDisk = false: the path does not exist (archive).
+// cachedOnly: returns false, with a plain file icon and no type, if Windows was not asked about this extension yet.
+bool FillShellInfo(FileItem& item, bool onDisk = true, bool cachedOnly = false);
 
 bool OpenPath(const std::wstring& path, bool isDir);
 bool ShowProperties(HWND hwnd, const std::wstring& path);
@@ -90,8 +91,8 @@ public:
     const std::wstring& Error() const { return error_; }
     bool Empty() const { return empty_; }
     // isDir: "file:" / "dir:" prefixes. size: "size:" option. The "ext:" and "size:"
-    // options only match files.
-    bool Match(const wchar_t* name, bool isDir = false, std::uint64_t size = 0) const;
+    // options only match files. modified: "date:" option.
+    bool Match(const wchar_t* name, bool isDir = false, std::uint64_t size = 0, const FILETIME* modified = nullptr) const;
 
     enum class Kind { Any, Files, Dirs };
     Kind TypeFilter() const { return kind_; }
@@ -104,9 +105,11 @@ private:
     bool empty_ = true;
 };
 
-// Recursive search (iterative; does not follow junctions/symbolic links, to avoid loops).
+// Recursive search (does not follow junctions/symbolic links, to avoid loops). Reads several folders at once on
+// solid-state drives, unless the number of threads is given. emit is called from any of them, one call at a time.
 void SearchTree(const std::wstring& root, const NameMatcher& matcher, bool showHidden, const std::atomic<bool>& cancel,
-                size_t maxResults, const std::function<void(std::vector<FileItem>&&)>& emit, SearchStats* stats);
+                size_t maxResults, const std::function<void(std::vector<FileItem>&&)>& emit, SearchStats* stats,
+                int threads = 0);
 
 HGLOBAL CreateHDrop(const std::vector<std::wstring>& paths);
 std::vector<std::wstring> PathsFromHDrop(HDROP drop);

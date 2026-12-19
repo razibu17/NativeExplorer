@@ -1,6 +1,7 @@
 #include "ExplorerWindow.h"
 
 #include "ShellOps.h"
+#include "Sorting.h"
 
 #include <process.h>
 #include <dbt.h>
@@ -12,11 +13,23 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"NativeExplorerWnd";
 
-constexpr int kColName = 0;
-constexpr int kColDate = 1;
-constexpr int kColType = 2;
-constexpr int kColSize = 3;
-constexpr int kColLocation = 4;
+// Every column in display order. The Location column is only shown in search results, the others after Size
+// according to the content of the folder and the user's choice.
+struct ColumnDef {
+    int id;
+    S title;
+    int width;
+    int format;
+};
+constexpr ColumnDef kColumns[] = {{kColName, S::ColName, 300, LVCFMT_LEFT},
+                                  {kColDate, S::ColModified, 150, LVCFMT_LEFT},
+                                  {kColType, S::ColType, 150, LVCFMT_LEFT},
+                                  {kColSize, S::ColSize, 90, LVCFMT_RIGHT},
+                                  {kColDimensions, S::ColDimensions, 110, LVCFMT_RIGHT},
+                                  {kColDuration, S::ColDuration, 70, LVCFMT_RIGHT},
+                                  {kColCreated, S::ColCreated, 150, LVCFMT_LEFT},
+                                  {kColAttributes, S::ColAttributes, 80, LVCFMT_LEFT},
+                                  {kColLocation, S::ColFolder, 320, LVCFMT_LEFT}};
 
 constexpr UINT_PTR kTimerSelection = 1;
 constexpr UINT_PTR kTimerSearch = 2;
@@ -28,9 +41,10 @@ constexpr UINT_PTR kTimerFlash = 7;
 constexpr UINT_PTR kTimerDevice = 8;
 
 constexpr int kTextSizes[] = {90, 100, 115, 130, 150, 175};  // same order as IDM_TEXT_90…175
-constexpr int kThumbLarge = 96;   // "Large icons" (like Explorer)
-constexpr int kThumbMedium = 48;  // "Medium icons"
-constexpr int kMaxThumbImages = 3000;
+constexpr int kThumbLarge = 192;  // "Large icons"
+constexpr int kThumbMedium = 96;  // "Medium icons"
+constexpr int kThumbSmall = 32;   // "Small icons"
+constexpr size_t kMaxThumbBytes = 256u << 20;  // images kept per pane
 
 constexpr UINT kCmdNewTab = 0x8001;
 constexpr UINT kCmdOtherPane = 0x8002;
@@ -46,11 +60,13 @@ constexpr UINT kMfCopyPath = 0x8106;
 constexpr UINT kMfProperties = 0x8107;
 constexpr UINT kMfFolderSize = 0x8108;
 
+constexpr UINT kCmdAddFavorite = 0x8005;
+
 constexpr size_t kMaxUndo = 20;
+constexpr size_t kMaxClosedTabs = 20;
+constexpr size_t kMaxFileIcons = 20000;
 
 constexpr size_t kMaxSearchResults = 50000;
-
-enum TreeKind { kTreeFavorites = 1, kTreeThisPC = 2, kTreeFolder = 3, kTreeLoading = 4 };
 
 struct TreeNode {
     std::uint64_t id = 0;
@@ -135,6 +151,21 @@ void EnumArchive(const EnumJob& job, EnumResult* r) {
     }
 }
 
+struct MediaJob {
+    HWND hwnd = nullptr;
+    std::uint64_t tabId = 0;
+    std::uint64_t gen = 0;
+    std::vector<std::pair<std::wstring, std::wstring>> files;  // path, key
+    std::shared_ptr<std::atomic<bool>> cancel;
+};
+
+struct MediaResult {
+    std::uint64_t tabId = 0;
+    std::uint64_t gen = 0;
+    std::vector<std::pair<std::wstring, MediaInfo>> values;
+    bool last = false;
+};
+
 struct SearchJob {
     HWND hwnd = nullptr;
     std::uint64_t tabId = 0;
@@ -180,6 +211,8 @@ struct SearchDone {
     SearchStats stats;
 };
 
+std::wstring Lower(std::wstring s);
+
 unsigned __stdcall EnumThread(void* p) {
     std::unique_ptr<EnumJob> job(static_cast<EnumJob*>(p));
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -192,16 +225,36 @@ unsigned __stdcall EnumThread(void* p) {
     } else {
         EnumArchive(*job, result.get());
     }
-    // Icons and types are computed here, not on the UI thread (SHGetFileInfo can read the file).
-    for (auto& item : result->items) {
-        FillShellInfo(item, job->archive.empty());
-    }
+    FillSortKeys(result->items);  // here rather than on the UI thread
     ULARGE_INTEGER freeToCaller{}, total{};
     if (result->error == ERROR_SUCCESS && job->archive.empty() &&
         GetDiskFreeSpaceExW(job->path.c_str(), &freeToCaller, &total, nullptr)) {
         result->hasSpace = true;
         result->freeBytes = freeToCaller.QuadPart;
         result->diskBytes = total.QuadPart;
+    }
+    // The first time an extension is met, Windows can take several milliseconds to describe it. If there are
+    // many, or if that lasts, the list is shown without the missing types, then sent again.
+    const bool onDisk = job->archive.empty();
+    std::vector<size_t> missing;
+    std::unordered_set<std::wstring> extensions;
+    for (size_t i = 0; i < result->items.size(); ++i) {
+        if (!FillShellInfo(result->items[i], onDisk, true)) {
+            missing.push_back(i);
+            extensions.insert(Lower(PathFindExtensionW(result->items[i].name.c_str())));
+        }
+    }
+    bool partialSent = !onDisk;
+    const ULONGLONG start = GetTickCount64();
+    for (const size_t i : missing) {
+        if (!partialSent && (extensions.size() > 10 || GetTickCount64() - start > 20)) {
+            auto partial = std::make_unique<EnumResult>(*result);
+            if (PostMessageW(job->hwnd, WM_ENUM_DONE, 0, reinterpret_cast<LPARAM>(partial.get()))) {
+                partial.release();
+            }
+            partialSent = true;
+        }
+        FillShellInfo(result->items[i], onDisk);
     }
     if (PostMessageW(job->hwnd, WM_ENUM_DONE, 0, reinterpret_cast<LPARAM>(result.get()))) {
         result.release();
@@ -241,6 +294,30 @@ unsigned __stdcall SearchThread(void* p) {
         done->stats = stats;
         if (PostMessageW(job->hwnd, WM_SEARCH_DONE, 0, reinterpret_cast<LPARAM>(done.get()))) {
             done.release();
+        }
+    }
+    if (SUCCEEDED(co)) {
+        CoUninitialize();
+    }
+    return 0;
+}
+
+unsigned __stdcall MediaThread(void* p) {
+    std::unique_ptr<MediaJob> job(static_cast<MediaJob*>(p));
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    auto r = std::make_unique<MediaResult>();
+    ULONGLONG sent = GetTickCount64();
+    for (size_t i = 0; i < job->files.size() && !job->cancel->load(); ++i) {
+        r->values.emplace_back(job->files[i].second, ReadMediaInfo(job->files[i].first));
+        r->last = i + 1 == job->files.size();
+        if (r->last || GetTickCount64() - sent > 250) {
+            r->tabId = job->tabId;
+            r->gen = job->gen;
+            if (PostMessageW(job->hwnd, WM_MEDIA_INFO, 0, reinterpret_cast<LPARAM>(r.get()))) {
+                r.release();
+            }
+            r = std::make_unique<MediaResult>();
+            sent = GetTickCount64();
         }
     }
     if (SUCCEEDED(co)) {
@@ -306,6 +383,29 @@ bool StartThread(unsigned(__stdcall* fn)(void*), void* arg) {
 std::wstring Lower(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
     return s;
+}
+
+// The date is part of the key: a file that changed is read again.
+std::wstring MediaKey(const FileItem& item) {
+    const ULONGLONG stamp = (static_cast<ULONGLONG>(item.modified.dwHighDateTime) << 32) | item.modified.dwLowDateTime;
+    return Lower(item.path) + L"|" + std::to_wstring(stamp) + L"|" + std::to_wstring(item.size);
+}
+
+void ApplyMediaInfo(const std::unordered_map<std::wstring, MediaInfo>& media, std::vector<FileItem>& items) {
+    if (media.empty()) {
+        return;
+    }
+    for (auto& it : items) {
+        if (it.isDir || !IsMediaFile(it.name)) {
+            continue;
+        }
+        const auto found = media.find(MediaKey(it));
+        if (found != media.end()) {
+            it.width = found->second.width;
+            it.height = found->second.height;
+            it.durationMs = found->second.durationMs;
+        }
+    }
 }
 
 std::wstring Trim(const std::wstring& s) {
@@ -390,39 +490,27 @@ void RegWriteDword(HKEY key, const wchar_t* name, DWORD v) {
     RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&v), sizeof(v));
 }
 
-std::vector<std::wstring> RegReadMulti(HKEY key, const wchar_t* name) {
-    std::vector<std::wstring> out;
-    DWORD size = 0;
-    if (RegGetValueW(key, nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || size == 0 ||
-        size > 256 * 1024) {
-        return out;
-    }
-    std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, L'\0');
-    if (RegGetValueW(key, nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) {
-        return out;
-    }
-    for (const wchar_t* p = buf.data(); *p && out.size() < 32; p += wcslen(p) + 1) {
-        out.emplace_back(p);
-    }
-    return out;
-}
-
-void RegWriteMulti(HKEY key, const wchar_t* name, const std::vector<std::wstring>& values) {
-    std::wstring data;
-    for (const auto& v : values) {
-        if (!v.empty()) {
-            data += v;
-            data += L'\0';
-        }
-    }
-    data += L'\0';
-    RegSetValueExW(key, name, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(data.c_str()),
-                   static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
-}
-
 bool IsDirectory(const std::wstring& path) {
     const DWORD attr = GetFileAttributesW(path.c_str());
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Errors that mean "this folder is no longer there". Access denied or an unreachable server are not among them.
+bool IsGoneError(DWORD error) {
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_DRIVE:
+    case ERROR_NOT_READY:
+    case ERROR_DIRECTORY:  // replaced by a file
+    case ERROR_DEVICE_NOT_CONNECTED:
+    case ERROR_NO_SUCH_DEVICE:
+    case ERROR_NO_MEDIA_IN_DRIVE:
+    case ERROR_UNRECOGNIZED_VOLUME:
+        return true;
+    default:
+        return false;
+    }
 }
 
 // --- Background path resolution ----------------------------------------------------------------
@@ -439,6 +527,7 @@ struct NavJob {
     bool history = false;
     NavFileMode fileMode = NavFileMode::Open;
     bool newTab = false;  // the tab shows nothing yet
+    bool gone = false;    // candidates: the parents of a folder that has disappeared, nearest first
 };
 
 struct NavResult {
@@ -542,6 +631,26 @@ unsigned __stdcall NavThread(void* p) {
                 break;
             }
         }
+    } else if (job->gone) {
+        for (const auto& c : job->candidates) {
+            if (IsDirectory(c)) {
+                r->outcome = NavOutcome::Folder;
+                r->path = c;
+                break;
+            }
+            if (ResolveArchive(c, true, r.get()) && r->outcome == NavOutcome::Folder) {
+                break;
+            }
+            r->outcome = NavOutcome::NotFound;
+        }
+        // The whole drive is gone: home folder. A network location may come back, so nothing changes there.
+        const std::wstring last = job->candidates.empty() ? std::wstring() : job->candidates.back();
+        const bool local = last.size() >= 2 && last[1] == L':' && GetDriveTypeW(last.c_str()) != DRIVE_REMOTE;
+        const std::wstring home = KnownFolder(FOLDERID_Profile);
+        if (r->outcome == NavOutcome::NotFound && local && IsDirectory(home)) {
+            r->outcome = NavOutcome::Folder;
+            r->path = home;
+        }
     } else if (!job->candidates.empty()) {
         ResolveOne(job->candidates[0], job->fileMode, job->newTab, r.get());
     }
@@ -589,6 +698,36 @@ unsigned __stdcall TreeThread(void* p) {
 }
 
 }  // namespace
+
+std::vector<std::wstring> RegReadMulti(HKEY key, const wchar_t* name, size_t maxCount) {
+    std::vector<std::wstring> out;
+    DWORD size = 0;
+    if (RegGetValueW(key, nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || size == 0 ||
+        size > 1024 * 1024) {
+        return out;
+    }
+    std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, L'\0');
+    if (RegGetValueW(key, nullptr, name, RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) {
+        return out;
+    }
+    for (const wchar_t* p = buf.data(); *p && out.size() < maxCount; p += wcslen(p) + 1) {
+        out.emplace_back(p);
+    }
+    return out;
+}
+
+void RegWriteMulti(HKEY key, const wchar_t* name, const std::vector<std::wstring>& values) {
+    std::wstring data;
+    for (const auto& v : values) {
+        if (!v.empty()) {
+            data += v;
+            data += L'\0';
+        }
+    }
+    data += L'\0';
+    RegSetValueExW(key, name, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(data.c_str()),
+                   static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
+}
 
 // =================================================================================================
 // Creation
@@ -812,6 +951,9 @@ void ExplorerWindow::SetTextSize(int percent) {
         for (int c = 0; c < count; ++c) {
             ListView_SetColumnWidth(p.list, c, MulDiv(ListView_GetColumnWidth(p.list, c), percent, old));
         }
+        for (auto& width : p.widths) {
+            width.second = MulDiv(width.second, percent, old);
+        }
     }
     ReapplyFonts();
     UpdateMenuChecks();
@@ -850,6 +992,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CREATE: {
         pal_ = &theme::Get(false);
         thumbs_.Start(hwnd_);
+        icons_.Start(hwnd_);
         CreateChildren();
         // Provisional list (letters only) right away, details in the background.
         for (const auto& d : EnumDrives()) {
@@ -1082,6 +1225,9 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_THUMB_DONE:
         OnThumbDone(lParam);
         return 0;
+    case WM_ICON_DONE:
+        OnIconDone(lParam);
+        return 0;
     case WM_FILEOP_DONE:
         OnFileOpDone(lParam);
         return 0;
@@ -1098,6 +1244,13 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DIRSIZE_DONE:
         OnDirSizeDone(lParam);
         return 0;
+    case WM_MEDIA_INFO:
+        OnMediaInfo(lParam);
+        return 0;
+    case WM_SYNC_START: {
+        std::unique_ptr<FileOpRequest> request(reinterpret_cast<FileOpRequest*>(lParam));
+        return request && StartFileOp(std::move(*request)) ? TRUE : FALSE;
+    }
     case WM_DRIVES_DONE:
         OnDrivesDone(lParam);
         return 0;
@@ -1112,8 +1265,16 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         LONG event = 0;
         HANDLE lock = SHChangeNotification_Lock(reinterpret_cast<HANDLE>(wParam), static_cast<DWORD>(lParam), &pidls,
                                                 &event);
+        bool concerned = true;
         if (lock) {
+            wchar_t path[MAX_PATH * 4]{};
+            if (pidls && pidls[0] && SHGetPathFromIDListEx(pidls[0], path, static_cast<DWORD>(std::size(path)), GPFIDL_DEFAULT)) {
+                concerned = ConcernsTabs(event, path);
+            }
             SHChangeNotification_Unlock(lock);
+        }
+        if (!concerned) {
+            return 0;
         }
         // Not re-armed on every event: a file written continuously must not
         // postpone the refresh forever.
@@ -1158,6 +1319,9 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             for (auto& t : p.tabList) {
                 CancelSearch(*t);
                 CancelDirSizes(*t);
+                if (t->mediaCancel) {
+                    t->mediaCancel->store(true);
+                }
                 if (t->listing) {
                     t->listing->cancel = true;
                 }
@@ -1175,9 +1339,11 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             notifyId_ = 0;
         }
         thumbs_.Stop();
+        icons_.Stop();
         for (auto& p : panes_) {
             if (p.thumbList) {
                 ListView_SetImageList(p.list, nullptr, LVSIL_NORMAL);
+                ListView_SetImageList(p.list, nullptr, LVSIL_SMALL);
                 ImageList_Destroy(p.thumbList);
                 p.thumbList = nullptr;
             }
@@ -1381,6 +1547,8 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         break;
     case IDC_BTN_REFRESH:
     case IDM_REFRESH:
+        fileIcons_.clear();  // the target of a shortcut may have changed
+        InvalidateRect(pane.list, nullptr, FALSE);
         Refresh(activePane_, tab);
         break;
     case IDC_BTN_VIEW: {
@@ -1545,6 +1713,9 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
     case IDM_CLOSE_TAB:
         CloseTab(activePane_, pane.active);
         break;
+    case IDM_REOPEN_TAB:
+        ReopenTab();
+        break;
     case IDM_NEXT_TAB:
     case IDM_PREV_TAB: {
         const int n = static_cast<int>(pane.tabList.size());
@@ -1597,6 +1768,30 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
         break;
     case IDM_CHECK_ARCHIVERS:
         ToggleArchiverCheck();
+        break;
+    case IDM_SWAP_PANES:
+        SwapPanes();
+        break;
+    case IDM_SAME_FOLDER:
+        SameFolderInOtherPane();
+        break;
+    case IDM_COMPARE_PANES:
+        ComparePanes();
+        break;
+    case IDM_SYNC_PANES:
+        SyncPanes();
+        break;
+    case IDM_COL_DIM_AUTO:
+    case IDM_COL_DIM_SHOW:
+    case IDM_COL_DIM_HIDE:
+    case IDM_COL_DUR_AUTO:
+    case IDM_COL_DUR_SHOW:
+    case IDM_COL_DUR_HIDE:
+        SetColumnShow(id);
+        break;
+    case IDM_COL_CREATED:
+    case IDM_COL_ATTRIBUTES:
+        ToggleColumn(id);
         break;
     case IDM_HELP_SHORTCUTS:
     case IDM_HELP_SEARCH:
@@ -1673,7 +1868,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         const FileItem& it = t.viewItems[static_cast<size_t>(i)];
         if (di->item.mask & LVIF_IMAGE) {
             // Only visible items go through here: thumbnails are requested on the fly.
-            di->item.iImage = UsesThumbnails(paneIndex) ? ImageFor(paneIndex, it) : it.iconIndex;
+            di->item.iImage = UsesThumbnails(paneIndex) ? ImageFor(paneIndex, it) : SystemIcon(it);
         }
         if (di->item.mask & LVIF_STATE) {
             UINT state = 0;
@@ -1687,7 +1882,8 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
         }
         if ((di->item.mask & LVIF_TEXT) && di->item.pszText && di->item.cchTextMax > 0) {
             std::wstring text;
-            switch (di->item.iSubItem) {
+            const size_t column = static_cast<size_t>(std::max(di->item.iSubItem, 0));
+            switch (column < p.columns.size() ? p.columns[column] : -1) {
             case kColName:
                 text = it.name;
                 break;
@@ -1711,12 +1907,44 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
             case kColLocation:
                 text = it.location;
                 break;
+            case kColDimensions:
+                text = FormatDimensions({it.width, it.height, 0});
+                break;
+            case kColDuration:
+                text = FormatDuration({0, 0, it.durationMs});
+                break;
+            case kColCreated:
+                text = FormatFileTime(it.created);
+                break;
+            case kColAttributes:
+                text = FormatAttributes(it.attributes);
+                break;
             default:
                 break;
             }
             wcsncpy_s(di->item.pszText, static_cast<size_t>(di->item.cchTextMax), text.c_str(), _TRUNCATE);
         }
         return 0;
+    }
+    case NM_CUSTOMDRAW: {
+        // Dark theme: Windows draws the selection of a list without the focus almost black on black.
+        auto* cd = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
+        if (!dark_ || !pal_ || GetFocus() == p.list) {
+            return CDRF_DODEFAULT;
+        }
+        if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+            return CDRF_NOTIFYITEMDRAW;
+        }
+        if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
+            (ListView_GetItemState(p.list, static_cast<int>(cd->nmcd.dwItemSpec), LVIS_SELECTED) & LVIS_SELECTED)) {
+            RECT r{};
+            ListView_GetItemRect(p.list, static_cast<int>(cd->nmcd.dwItemSpec), &r, LVIR_SELECTBOUNDS);
+            FillRect(cd->nmcd.hdc, &r, theme::Brush(pal_->pressed));
+            cd->nmcd.uItemState &= ~static_cast<UINT>(CDIS_SELECTED);
+            cd->clrTextBk = pal_->pressed;
+            return CDRF_NEWFONT;
+        }
+        return CDRF_DODEFAULT;
     }
     case LVN_ODFINDITEMW: {
         auto* fi = reinterpret_cast<NMLVFINDITEMW*>(hdr);
@@ -1742,10 +1970,14 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
     }
     case LVN_COLUMNCLICK: {
         auto* lv = reinterpret_cast<NMLISTVIEW*>(hdr);
-        if (t.sortCol == lv->iSubItem) {
+        if (lv->iSubItem < 0 || lv->iSubItem >= static_cast<int>(p.columns.size())) {
+            return 0;
+        }
+        const int column = p.columns[static_cast<size_t>(lv->iSubItem)];
+        if (t.sortCol == column) {
             t.sortAsc = !t.sortAsc;
         } else {
-            t.sortCol = lv->iSubItem;
+            t.sortCol = column;
             t.sortAsc = true;
         }
         UpdateSortHeader(paneIndex);
@@ -1821,6 +2053,7 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
                 if (EqualsPath(f.path, oldPath)) {
                     f.name = name;
                     f.path = newPath;
+                    f.sortKey.clear();
                     FillShellInfo(f);
                     return;
                 }
@@ -1931,6 +2164,15 @@ LRESULT ExplorerWindow::OnButtonCustomDraw(NMCUSTOMDRAW* cd) {
 }
 
 void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
+    for (const auto& p : panes_) {
+        HWND headerWnd = ListView_GetHeader(p.list);
+        RECT header{};
+        if ((from == p.list || from == headerWnd) && IsWindowVisible(headerWnd) && GetWindowRect(headerWnd, &header) &&
+            PtInRect(&header, screenPt)) {
+            ShowColumnMenu(screenPt);
+            return;
+        }
+    }
     if (from == tree_) {
         HTREEITEM item = nullptr;
         if (screenPt.x == -1 && screenPt.y == -1) {
@@ -1947,9 +2189,18 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
             item = TreeView_HitTest(tree_, &hit);
         }
         const std::wstring path = TreeItemPath(item);
+        if (item && ShowFavoriteMenu(item, screenPt)) {
+            return;
+        }
         if (!path.empty() && !ParentPath(path).empty()) {
-            const ContextMenuResult res = ShowShellContextMenu(hwnd_, {path}, screenPt, ParentPath(path), false);
-            if (res.verb == L"copy" || res.verb == L"cut") {
+            std::vector<ContextMenuExtra> extras;
+            if (!IsFavorite(path)) {
+                extras.push_back({kCmdAddFavorite, T(S::FavAdd)});
+            }
+            const ContextMenuResult res = ShowShellContextMenu(hwnd_, {path}, screenPt, ParentPath(path), false, extras);
+            if (res.extraCommand == kCmdAddFavorite) {
+                AddFavorite(path);
+            } else if (res.verb == L"copy" || res.verb == L"cut") {
                 CopyPathsToClipboard(hwnd_, {path}, res.verb == L"cut");
             } else if (res.verb == L"paste") {
                 PasteInto(path);
@@ -2019,6 +2270,9 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
         if (dual_) {
             extras.push_back({kCmdOtherPane, T(S::MenuOpenOtherPane)});
         }
+        if (!IsFavorite(paths[0])) {
+            extras.push_back({kCmdAddFavorite, T(S::FavAdd)});
+        }
     }
     if (idx.size() == 1 && t.searchMode) {
         extras.push_back({kCmdOpenLocation, T(S::MenuOpenLocation)});
@@ -2050,6 +2304,8 @@ void ExplorerWindow::OnContextMenu(HWND from, POINT screenPt) {
         }
     } else if (res.extraCommand == kCmdNewTab && !paths.empty()) {
         NewTab(paneIndex, paths[0], true);
+    } else if (res.extraCommand == kCmdAddFavorite && !paths.empty()) {
+        AddFavorite(paths[0]);
     } else if (res.extraCommand == kCmdOtherPane && !paths.empty()) {
         Navigate(OtherPaneIndex(), paths[0], true);
     } else if (res.extraCommand == kCmdOpenLocation && !paths.empty()) {
@@ -2106,7 +2362,7 @@ void ExplorerWindow::OnTimer(UINT_PTR id) {
         KillTimer(hwnd_, kTimerThumbRedraw);
         thumbRedrawPending_ = false;
         for (int i = 0; i < 2; ++i) {
-            if (UsesThumbnails(i) && IsWindowVisible(panes_[i].list)) {
+            if (IsWindowVisible(panes_[i].list)) {
                 InvalidateRect(panes_[i].list, nullptr, FALSE);
             }
         }
@@ -2416,20 +2672,14 @@ void ExplorerWindow::ApplyLanguage() {
     Layout();  // the button follows the width of its text
     UpdateSearchCue();
 
-    const std::pair<int, S> columns[] = {
-        {kColName, S::ColName}, {kColDate, S::ColModified}, {kColType, S::ColType}, {kColSize, S::ColSize}};
     for (auto& p : panes_) {
-        for (const auto& [index, text] : columns) {
+        for (size_t i = 0; i < p.columns.size(); ++i) {
+            const auto* def = std::find_if(std::begin(kColumns), std::end(kColumns),
+                                           [&](const ColumnDef& d) { return d.id == p.columns[i]; });
             LVCOLUMNW col{};
             col.mask = LVCF_TEXT;
-            col.pszText = const_cast<LPWSTR>(T(text));
-            ListView_SetColumn(p.list, index, &col);
-        }
-        if (p.searchColumns) {
-            LVCOLUMNW col{};
-            col.mask = LVCF_TEXT;
-            col.pszText = const_cast<LPWSTR>(T(S::ColFolder));
-            ListView_SetColumn(p.list, kColLocation, &col);
+            col.pszText = const_cast<LPWSTR>(T(def->title));
+            ListView_SetColumn(p.list, static_cast<int>(i), &col);
         }
         InvalidateRect(p.list, nullptr, FALSE);  // sizes are formatted when drawn
     }
@@ -2497,12 +2747,16 @@ void ExplorerWindow::UpdateMenuChecks() {
         CheckMenuItem(m, static_cast<UINT>(IDM_THEME_SYSTEM + i),
                       MF_BYCOMMAND | (static_cast<int>(themeMode_) == i ? MF_CHECKED : MF_UNCHECKED));
     }
+    EnableMenuItem(m, IDM_REOPEN_TAB, MF_BYCOMMAND | (closedTabs_.empty() ? MF_GRAYED : MF_ENABLED));
     CheckMenuItem(m, IDM_CHECK_ARCHIVERS,
                   MF_BYCOMMAND | (ArchiverCheckChoice() == kCheckOn ? MF_CHECKED : MF_UNCHECKED));
     const bool canPaste = IsClipboardFormatAvailable(CF_HDROP) && !ActiveTab().searchMode;
     EnableMenuItem(m, IDM_PASTE, MF_BYCOMMAND | (canPaste ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_COPY_OTHER, MF_BYCOMMAND | (dual_ ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, IDM_MOVE_OTHER, MF_BYCOMMAND | (dual_ ? MF_ENABLED : MF_GRAYED));
+    for (UINT id : {IDM_SWAP_PANES, IDM_COMPARE_PANES, IDM_SYNC_PANES}) {
+        EnableMenuItem(m, id, MF_BYCOMMAND | (dual_ ? MF_ENABLED : MF_GRAYED));
+    }
 }
 
 void ExplorerWindow::LoadSettings() {
@@ -2519,6 +2773,10 @@ void ExplorerWindow::LoadSettings() {
     regex_ = RegReadDword(key, L"Regex", 0) != 0;
     langSetting_ = static_cast<LangSetting>(std::min<DWORD>(RegReadDword(key, L"Language", 0), 2));
     defaultView_ = static_cast<ViewMode>(std::min<DWORD>(RegReadDword(key, L"View", 4), 4));
+    showDimensions_ = static_cast<ColumnShow>(std::min<DWORD>(RegReadDword(key, L"ColumnDimensions", 0), 2));
+    showDuration_ = static_cast<ColumnShow>(std::min<DWORD>(RegReadDword(key, L"ColumnDuration", 0), 2));
+    showCreated_ = RegReadDword(key, L"ColumnCreated", 0) != 0;
+    showAttributes_ = RegReadDword(key, L"ColumnAttributes", 0) != 0;
     const int textSize = static_cast<int>(RegReadDword(key, L"TextSize", 100));
     if (std::find(std::begin(kTextSizes), std::end(kTextSizes), textSize) != std::end(kTextSizes)) {
         textSize_ = textSize;
@@ -2526,8 +2784,8 @@ void ExplorerWindow::LoadSettings() {
     treeWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"TreeWidth", 240)), 120, 1200);
     previewWidth_ = std::clamp(static_cast<int>(RegReadDword(key, L"PreviewWidth", 320)), 160, 1600);
     paneRatio_ = std::clamp(static_cast<int>(RegReadDword(key, L"PaneRatio", 500)), 150, 850);
-    savedTabs_[0] = RegReadMulti(key, L"Tabs0");
-    savedTabs_[1] = RegReadMulti(key, L"Tabs1");
+    savedTabs_[0] = RegReadMulti(key, L"Tabs0", 32);
+    savedTabs_[1] = RegReadMulti(key, L"Tabs1", 32);
     savedActive_[0] = static_cast<int>(std::min<DWORD>(RegReadDword(key, L"Active0", 0), 31));
     savedActive_[1] = static_cast<int>(std::min<DWORD>(RegReadDword(key, L"Active1", 0), 31));
     RegCloseKey(key);
@@ -2548,6 +2806,10 @@ void ExplorerWindow::SaveSettings() {
     RegWriteDword(key, L"Regex", regex_ ? 1 : 0);
     RegWriteDword(key, L"Language", static_cast<DWORD>(langSetting_));
     RegWriteDword(key, L"View", static_cast<DWORD>(defaultView_));
+    RegWriteDword(key, L"ColumnDimensions", static_cast<DWORD>(showDimensions_));
+    RegWriteDword(key, L"ColumnDuration", static_cast<DWORD>(showDuration_));
+    RegWriteDword(key, L"ColumnCreated", showCreated_ ? 1 : 0);
+    RegWriteDword(key, L"ColumnAttributes", showAttributes_ ? 1 : 0);
     RegWriteDword(key, L"TextSize", static_cast<DWORD>(textSize_));
     RegWriteDword(key, L"TreeWidth", static_cast<DWORD>(treeWidth_));
     RegWriteDword(key, L"PreviewWidth", static_cast<DWORD>(previewWidth_));
@@ -2640,6 +2902,17 @@ void ExplorerWindow::CloseTab(int paneIndex, int tabIndex) {
     const bool wasActive = tabIndex == p.active;
     CancelSearch(*p.tabList[static_cast<size_t>(tabIndex)]);
     CancelDirSizes(*p.tabList[static_cast<size_t>(tabIndex)]);
+    if (p.tabList[static_cast<size_t>(tabIndex)]->mediaCancel) {
+        p.tabList[static_cast<size_t>(tabIndex)]->mediaCancel->store(true);
+    }
+    const Tab& closing = *p.tabList[static_cast<size_t>(tabIndex)];
+    if (!closing.path.empty()) {
+        closedTabs_.push_back({paneIndex, closing.path, closing.history, closing.historyIndex, closing.sortCol,
+                               closing.sortAsc, closing.view});
+        if (closedTabs_.size() > kMaxClosedTabs) {
+            closedTabs_.pop_front();
+        }
+    }
     p.tabList.erase(p.tabList.begin() + tabIndex);
     if (wasActive) {
         p.active = std::min(tabIndex, static_cast<int>(p.tabList.size()) - 1);
@@ -2655,6 +2928,27 @@ void ExplorerWindow::CloseTab(int paneIndex, int tabIndex) {
         SyncTreeToPath(ActiveTab().path);
     }
     UpdateWatches();
+}
+
+void ExplorerWindow::ReopenTab() {
+    if (closedTabs_.empty()) {
+        MessageBeep(MB_OK);
+        return;
+    }
+    const int pane = dual_ ? closedTabs_.back().pane : activePane_;
+    Tab* t = NewTab(pane, closedTabs_.back().path, true);
+    if (!t) {
+        return;  // too many tabs: it can still be reopened later
+    }
+    const ClosedTab closed = std::move(closedTabs_.back());
+    closedTabs_.pop_back();
+    t->history = closed.history;
+    t->historyIndex = closed.historyIndex;
+    t->navAddHistory = false;  // the folder is already in the history
+    t->sortCol = closed.sortCol;
+    t->sortAsc = closed.sortAsc;
+    t->view = closed.view;
+    ShowTab(pane);
 }
 
 void ExplorerWindow::SelectTab(int paneIndex, int tabIndex) {
@@ -2688,6 +2982,7 @@ void ExplorerWindow::ShowTab(int paneIndex) {
         rp = &restore;
     }
     ReloadListView(paneIndex, rp);
+    StartMediaInfo(paneIndex, t);
     if (t.stale && !t.searchMode && !t.loading) {
         t.stale = false;
         BeginEnum(paneIndex, t);
@@ -2796,7 +3091,7 @@ void ExplorerWindow::NavigateTab(Tab& t, const std::wstring& rawPath, bool addHi
 }
 
 void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, bool history, bool addHistory,
-                                 const std::wstring& selectPath, NavFileMode fileMode) {
+                                 const std::wstring& selectPath, NavFileMode fileMode, const std::wstring& gone) {
     // A new request makes the previous one obsolete (its result will be ignored).
     t.navGen = nextNavGen_++;
     t.navPending = true;
@@ -2805,6 +3100,7 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     t.navBack = false;
     t.navAddHistory = addHistory;
     t.navSelect = selectPath;
+    t.navGone = gone;
     t.navHistoryIndices.clear();
     auto* job = new NavJob();
     job->hwnd = hwnd_;
@@ -2813,6 +3109,7 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     job->candidates = std::move(candidates);
     job->history = history;
     job->fileMode = fileMode;
+    job->gone = !gone.empty();
     job->newTab = t.path.empty();
     if (!StartThread(NavThread, job)) {
         delete job;
@@ -2825,6 +3122,22 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     if (FindTab(t.id, &paneIndex, &found) && paneIndex == activePane_ && IsDisplayed(paneIndex, t)) {
         UpdateStatus();  // "Opening …" until the path is checked
     }
+}
+
+// The displayed folder no longer exists (deleted, drive removed): opens its nearest existing parent.
+// The old path stays in the history: Back works again once the drive is back.
+void ExplorerWindow::LeaveMissingFolder(Tab& t) {
+    if (t.navPending) {
+        return;  // the user is already going elsewhere
+    }
+    std::vector<std::wstring> parents;
+    for (std::wstring p = ParentPath(t.path); !p.empty(); p = ParentPath(p)) {
+        parents.push_back(p);
+    }
+    if (parents.empty()) {
+        parents.push_back(t.path);  // drive root
+    }
+    StartNavJob(t, std::move(parents), false, true, {}, NavFileMode::Open, t.path);
 }
 
 void ExplorerWindow::OnNavResolved(LPARAM lParam) {
@@ -2843,6 +3156,19 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
     const std::vector<size_t> historyIndices = std::move(t->navHistoryIndices);
     t->navHistoryIndices.clear();
     const std::uint64_t tabId = t->id;
+    const std::wstring gone = std::move(t->navGone);
+    t->navGone.clear();
+    if (!gone.empty()) {
+        if (r->outcome != NavOutcome::Folder || EqualsPath(r->path, gone)) {
+            if (paneIndex == activePane_) {
+                UpdateStatus();  // the error of the folder stays displayed
+            }
+            return;
+        }
+        if (IsDisplayed(paneIndex, *t)) {
+            FlashStatus(Fmt(S::FolderGoneFmt, gone.c_str()));
+        }
+    }
 
     switch (r->outcome) {
     case NavOutcome::Folder: {
@@ -2865,7 +3191,9 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
         return;
     }
     case NavOutcome::OpenFile:
-        OpenPath(r->path, false);
+        if (!RunScript(r->path)) {
+            OpenPath(r->path, false);
+        }
         if (t->path.empty()) {
             NavigationFailed(paneIndex, *t, r->path, 0);  // new tab requested on a file: remove it
         } else if (paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
@@ -2927,6 +3255,11 @@ void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring&
     if (!EqualsPath(t.path, full)) {
         CancelDirSizes(t);
         t.dirSizes.clear();
+        t.media.clear();
+        if (t.mediaCancel) {
+            t.mediaCancel->store(true);
+            t.mediaCancel.reset();
+        }
         t.hasSpace = false;
     }
     t.searchMode = false;
@@ -3082,6 +3415,7 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
         return;  // stale result (navigation, search or tab closed in the meantime)
     }
     t->loading = false;
+    const DWORD previousError = t->error;
     t->error = r->error;
     t->listing.reset();
     t->archiveNote = r->note;
@@ -3096,12 +3430,34 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
         t->hasSaved = false;
         rp = &restore;
     }
+    if (displayed && !rp && t->error == 0 && previousError == 0 && SameListing(t->allItems, r->items)) {
+        StartMediaInfo(paneIndex, *t);
+        if (t->viewItems.empty()) {
+            InvalidateRect(panes_[paneIndex].list, nullptr, TRUE);  // message of an empty list
+        }
+        if (paneIndex == activePane_) {
+            UpdateStatus();  // free space
+        }
+        return;  // nothing changed: the list is left alone
+    }
     t->allItems = std::move(r->items);
     ApplyDirSizes(*t);  // folder sizes already computed: kept after a refresh
+    ApplyMediaInfo(t->media, t->allItems);
+    t->hasMedia = std::any_of(t->allItems.begin(), t->allItems.end(),
+                              [](const FileItem& f) { return !f.isDir && IsMediaFile(f.name); });
+    if (displayed) {
+        EnsureColumns(paneIndex);
+        UpdateSortHeader(paneIndex);
+    }
     ApplyFilterAndSort(paneIndex, *t, rp);
+    StartMediaInfo(paneIndex, *t);
     if (displayed && paneIndex == activePane_) {
         UpdateStatus();
         SetTimer(hwnd_, kTimerSelection, 60, nullptr);
+    }
+    if (displayed && IsGoneError(t->error)) {
+        LeaveMissingFolder(*t);
+        return;
     }
     if (!t->archive.empty() && t->error == 0) {
         PostMessageW(hwnd_, WM_ARCHIVER_CHECK, kArchiveUsed, 0);
@@ -3155,6 +3511,19 @@ void ExplorerWindow::UpdateNavButtons() {
     EnableWindow(btnUp_, ParentPath(t.path).empty() ? FALSE : TRUE);
 }
 
+// False for what happens in a parent of the displayed folders, unless the folder itself is gone.
+bool ExplorerWindow::ConcernsTabs(LONG event, const std::wstring& path) const {
+    const auto listed = [](const std::vector<std::wstring>& list, const std::wstring& dir) {
+        return std::any_of(list.begin(), list.end(), [&](const std::wstring& d) { return EqualsPath(d, dir); });
+    };
+    const std::wstring parent = ParentPath(path);
+    if (listed(watched_, path) || listed(watched_, parent) || (!listed(ancestors_, path) && !listed(ancestors_, parent))) {
+        return true;
+    }
+    return (event & (SHCNE_RMDIR | SHCNE_RENAMEFOLDER | SHCNE_DELETE)) != 0 &&
+           std::any_of(watched_.begin(), watched_.end(), [&](const std::wstring& d) { return IsSameOrInside(path, d); });
+}
+
 void ExplorerWindow::UpdateWatches() {
     std::vector<std::wstring> dirs;
     for (const auto& p : panes_) {
@@ -3175,6 +3544,22 @@ void ExplorerWindow::UpdateWatches() {
         return;
     }
     watched_ = dirs;
+    // Windows reports the removal of a folder to its parent only.
+    ancestors_.clear();
+    const auto listed = [](const std::vector<std::wstring>& list, const std::wstring& dir) {
+        return std::any_of(list.begin(), list.end(), [&](const std::wstring& d) { return EqualsPath(d, dir); });
+    };
+    for (const auto& d : watched_) {
+        if (d.size() < 2 || d[1] != L':') {
+            continue;  // network folders: not worth one more request per level
+        }
+        for (std::wstring p = ParentPath(d); !p.empty(); p = ParentPath(p)) {
+            if (!listed(watched_, p) && !listed(ancestors_, p)) {
+                ancestors_.push_back(p);
+            }
+        }
+    }
+    dirs.insert(dirs.end(), ancestors_.begin(), ancestors_.end());
     if (notifyId_) {
         SHChangeNotifyDeregister(notifyId_);
         notifyId_ = 0;
@@ -3211,23 +3596,6 @@ void ExplorerWindow::InitList(HWND list) {
     ListView_SetImageList(list, smallImages_, LVSIL_SMALL);
     ListView_SetImageList(list, GetShellImageList(SHIL_EXTRALARGE), LVSIL_NORMAL);
     ListView_SetCallbackMask(list, LVIS_DROPHILITED | LVIS_CUT);
-
-    LVCOLUMNW col{};
-    col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
-    col.fmt = LVCFMT_LEFT;
-    col.pszText = const_cast<LPWSTR>(T(S::ColName));
-    col.cx = TextScale(300);
-    ListView_InsertColumn(list, kColName, &col);
-    col.pszText = const_cast<LPWSTR>(T(S::ColModified));
-    col.cx = TextScale(150);
-    ListView_InsertColumn(list, kColDate, &col);
-    col.pszText = const_cast<LPWSTR>(T(S::ColType));
-    col.cx = TextScale(150);
-    ListView_InsertColumn(list, kColType, &col);
-    col.fmt = LVCFMT_RIGHT;
-    col.pszText = const_cast<LPWSTR>(T(S::ColSize));
-    col.cx = TextScale(90);
-    ListView_InsertColumn(list, kColSize, &col);
 }
 
 void ExplorerWindow::ApplyView(int paneIndex) {
@@ -3236,18 +3604,22 @@ void ExplorerWindow::ApplyView(int paneIndex) {
     if (p.appliedView == v) {
         return;
     }
+    if (static_cast<ViewMode>(v) != ViewMode::Small) {
+        ListView_SetImageList(p.list, smallImages_, LVSIL_SMALL);  // List and Details
+    }
     switch (static_cast<ViewMode>(v)) {
     case ViewMode::Large:
-        EnsureThumbList(paneIndex, Scale(kThumbLarge));
+        EnsureThumbList(paneIndex, Scale(kThumbLarge), LVSIL_NORMAL);
         ListView_SetView(p.list, LV_VIEW_ICON);
         ListView_SetIconSpacing(p.list, Scale(kThumbLarge) + TextScale(36), Scale(kThumbLarge) + TextScale(48));
         break;
     case ViewMode::Medium:
-        EnsureThumbList(paneIndex, Scale(kThumbMedium));
+        EnsureThumbList(paneIndex, Scale(kThumbMedium), LVSIL_NORMAL);
         ListView_SetView(p.list, LV_VIEW_ICON);
         ListView_SetIconSpacing(p.list, Scale(kThumbMedium) + TextScale(40), Scale(kThumbMedium) + TextScale(44));
         break;
     case ViewMode::Small:
+        EnsureThumbList(paneIndex, Scale(kThumbSmall), LVSIL_SMALL);
         ListView_SetView(p.list, LV_VIEW_SMALLICON);
         break;
     case ViewMode::List:
@@ -3262,27 +3634,162 @@ void ExplorerWindow::ApplyView(int paneIndex) {
     InvalidateRect(p.list, nullptr, TRUE);
 }
 
+bool ExplorerWindow::ShowsColumn(const Tab& tab, int column) const {
+    switch (column) {
+    case kColLocation:
+        return tab.searchMode;
+    case kColDimensions:
+    case kColDuration: {
+        const ColumnShow show = column == kColDimensions ? showDimensions_ : showDuration_;
+        return tab.archive.empty() && (show == ColumnShow::Always || (show == ColumnShow::Auto && tab.hasMedia));
+    }
+    case kColCreated:
+        return tab.archive.empty() && showCreated_;
+    case kColAttributes:
+        return tab.archive.empty() && showAttributes_;
+    default:
+        return true;
+    }
+}
+
 void ExplorerWindow::EnsureColumns(int paneIndex) {
     Pane& p = panes_[paneIndex];
-    const bool want = p.Cur().searchMode;
-    if (p.searchColumns == want) {
-        return;
-    }
-    if (want) {
-        LVCOLUMNW col{};
-        col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
-        col.fmt = LVCFMT_LEFT;
-        col.pszText = const_cast<LPWSTR>(T(S::ColFolder));
-        col.cx = TextScale(320);
-        ListView_InsertColumn(p.list, kColLocation, &col);
-    } else {
-        ListView_DeleteColumn(p.list, kColLocation);
-        Tab& t = p.Cur();
-        if (t.sortCol == kColLocation) {
-            t.sortCol = kColName;
+    Tab& t = p.Cur();
+    for (size_t i = p.columns.size(); i-- > 0;) {
+        if (!ShowsColumn(t, p.columns[i])) {
+            p.widths[p.columns[i]] = ListView_GetColumnWidth(p.list, static_cast<int>(i));
+            ListView_DeleteColumn(p.list, static_cast<int>(i));
+            p.columns.erase(p.columns.begin() + static_cast<std::ptrdiff_t>(i));
         }
     }
-    p.searchColumns = want;
+    size_t at = 0;
+    for (const ColumnDef& def : kColumns) {
+        if (at < p.columns.size() && p.columns[at] == def.id) {
+            ++at;
+            continue;
+        }
+        if (!ShowsColumn(t, def.id)) {
+            continue;
+        }
+        const auto width = p.widths.find(def.id);
+        LVCOLUMNW col{};
+        col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+        col.fmt = def.format;
+        col.pszText = const_cast<LPWSTR>(T(def.title));
+        col.cx = width != p.widths.end() ? width->second : TextScale(def.width);
+        ListView_InsertColumn(p.list, static_cast<int>(at), &col);
+        p.columns.insert(p.columns.begin() + static_cast<std::ptrdiff_t>(at), def.id);
+        ++at;
+    }
+    if (t.sortCol == kColLocation && !t.searchMode) {
+        t.sortCol = kColName;
+    }
+}
+
+// Right click on the header: which optional columns to show.
+void ExplorerWindow::ShowColumnMenu(POINT screenPt) {
+    HMENU menu = CreatePopupMenu();
+    auto add = [menu](S title, ColumnShow show, UINT first) {
+        HMENU sub = CreatePopupMenu();
+        const S texts[] = {S::ColumnAuto, S::ColumnShow, S::ColumnHide};
+        for (UINT i = 0; i < 3; ++i) {
+            AppendMenuW(sub, MF_STRING | (static_cast<UINT>(show) == i ? MF_CHECKED : 0), first + i, T(texts[i]));
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), T(title));
+    };
+    add(S::ColDimensions, showDimensions_, IDM_COL_DIM_AUTO);
+    add(S::ColDuration, showDuration_, IDM_COL_DUR_AUTO);
+    AppendMenuW(menu, MF_STRING | (showCreated_ ? MF_CHECKED : 0), IDM_COL_CREATED, T(S::ColCreated));
+    AppendMenuW(menu, MF_STRING | (showAttributes_ ? MF_CHECKED : 0), IDM_COL_ATTRIBUTES, T(S::ColAttributes));
+    TrackPopupMenuEx(menu, TPM_RIGHTBUTTON, screenPt.x, screenPt.y, hwnd_, nullptr);
+    DestroyMenu(menu);
+}
+
+void ExplorerWindow::SetColumnShow(int id) {
+    if (id < IDM_COL_DUR_AUTO) {
+        showDimensions_ = static_cast<ColumnShow>(id - IDM_COL_DIM_AUTO);
+    } else {
+        showDuration_ = static_cast<ColumnShow>(id - IDM_COL_DUR_AUTO);
+    }
+    for (int i = 0; i < 2; ++i) {
+        EnsureColumns(i);
+        UpdateSortHeader(i);
+        StartMediaInfo(i, panes_[i].Cur());
+        InvalidateRect(panes_[i].list, nullptr, TRUE);
+    }
+}
+
+void ExplorerWindow::ToggleColumn(int id) {
+    bool& show = id == IDM_COL_CREATED ? showCreated_ : showAttributes_;
+    show = !show;
+    for (int i = 0; i < 2; ++i) {
+        Tab& t = panes_[i].Cur();
+        EnsureColumns(i);
+        if (!show && t.sortCol == (id == IDM_COL_CREATED ? kColCreated : kColAttributes)) {
+            t.sortCol = kColName;
+            t.sortAsc = true;
+            ApplyFilterAndSort(i, t, nullptr);
+        }
+        UpdateSortHeader(i);
+        InvalidateRect(panes_[i].list, nullptr, TRUE);
+    }
+}
+
+// Reads what the media columns need and is not known yet. Nothing is read for hidden columns or in the other views.
+void ExplorerWindow::StartMediaInfo(int paneIndex, Tab& tab) {
+    if (tab.mediaCancel) {
+        tab.mediaCancel->store(true);
+        tab.mediaCancel.reset();
+    }
+    if (!IsDisplayed(paneIndex, tab) || tab.view != ViewMode::Details || tab.searching || tab.loading ||
+        (!ShowsColumn(tab, kColDimensions) && !ShowsColumn(tab, kColDuration))) {
+        return;
+    }
+    auto job = std::make_unique<MediaJob>();
+    for (const auto& it : tab.allItems) {
+        // Online-only files (OneDrive…) would be downloaded.
+        constexpr DWORD kOnline = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+        if (it.isDir || (it.attributes & kOnline) || !IsMediaFile(it.name)) {
+            continue;
+        }
+        std::wstring key = MediaKey(it);
+        if (!tab.media.count(key)) {
+            job->files.emplace_back(it.path, std::move(key));
+        }
+    }
+    if (job->files.empty()) {
+        return;
+    }
+    tab.mediaGen = nextGen_++;
+    tab.mediaCancel = std::make_shared<std::atomic<bool>>(false);
+    job->hwnd = hwnd_;
+    job->tabId = tab.id;
+    job->gen = tab.mediaGen;
+    job->cancel = tab.mediaCancel;
+    if (StartThread(MediaThread, job.get())) {
+        job.release();
+    }
+}
+
+void ExplorerWindow::OnMediaInfo(LPARAM lParam) {
+    std::unique_ptr<MediaResult> r(reinterpret_cast<MediaResult*>(lParam));
+    int paneIndex = 0;
+    Tab* t = nullptr;
+    if (!r || !FindTab(r->tabId, &paneIndex, &t) || t->mediaGen != r->gen) {
+        return;
+    }
+    for (auto& [key, info] : r->values) {
+        t->media[key] = info;
+    }
+    ApplyMediaInfo(t->media, t->allItems);
+    if (r->last && (t->sortCol == kColDimensions || t->sortCol == kColDuration)) {
+        ApplyFilterAndSort(paneIndex, *t, nullptr);  // once, at the end: the list does not move while reading
+        return;
+    }
+    ApplyMediaInfo(t->media, t->viewItems);
+    if (IsDisplayed(paneIndex, *t)) {
+        InvalidateRect(panes_[paneIndex].list, nullptr, FALSE);
+    }
 }
 
 void ExplorerWindow::UpdateSortHeader(int paneIndex) {
@@ -3297,7 +3804,7 @@ void ExplorerWindow::UpdateSortHeader(int paneIndex) {
             continue;
         }
         hdi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
-        if (i == t.sortCol) {
+        if (i < static_cast<int>(p.columns.size()) && p.columns[static_cast<size_t>(i)] == t.sortCol) {
             hdi.fmt |= t.sortAsc ? HDF_SORTUP : HDF_SORTDOWN;
         }
         Header_SetItem(header, i, &hdi);
@@ -3310,20 +3817,25 @@ void ExplorerWindow::ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState*
     if (displayed && !restore) {
         captured = CaptureSelection(paneIndex);  // before rebuilding viewItems (indices)
     }
-    tab.viewItems.clear();
-    tab.viewItems.reserve(tab.allItems.size());
     const bool filtering = !tab.searchMode && !tab.filter.empty();
     const NameMatcher matcher(filtering ? tab.filter : std::wstring(), regex_);
     if (!tab.searchMode) {
         tab.filterError = matcher.Error();
     }
+    FillSortKeys(tab.allItems);
+    std::vector<const FileItem*> rows;
+    rows.reserve(tab.allItems.size());
     for (const auto& item : tab.allItems) {
-        if (filtering && !matcher.Match(item.name.c_str(), item.isDir, item.size)) {
-            continue;
+        if (!filtering || matcher.Match(item.name.c_str(), item.isDir, item.size, &item.modified)) {
+            rows.push_back(&item);
         }
-        tab.viewItems.push_back(item);
     }
-    SortItems(tab);
+    SortRows(rows, tab.sortCol, tab.sortAsc);
+    tab.viewItems.clear();
+    tab.viewItems.reserve(rows.size());
+    for (const FileItem* item : rows) {
+        tab.viewItems.push_back(*item);
+    }
     ComputeCounts(tab);
     if (displayed) {
         ReloadListView(paneIndex, restore ? restore : &captured);
@@ -3331,37 +3843,6 @@ void ExplorerWindow::ApplyFilterAndSort(int paneIndex, Tab& tab, const SelState*
             UpdateStatus();
         }
     }
-}
-
-void ExplorerWindow::SortItems(Tab& tab) {
-    const int col = tab.sortCol;
-    const bool asc = tab.sortAsc;
-    std::stable_sort(tab.viewItems.begin(), tab.viewItems.end(), [&](const FileItem& a, const FileItem& b) {
-        if (a.isDir != b.isDir) {
-            return a.isDir;  // folders first, whatever the direction
-        }
-        int cmp = 0;
-        switch (col) {
-        case kColDate:
-            cmp = CompareFileTime(&a.modified, &b.modified);
-            break;
-        case kColType:
-            cmp = CompareStringOrdinal(a.typeName.c_str(), -1, b.typeName.c_str(), -1, TRUE) - CSTR_EQUAL;
-            break;
-        case kColSize:
-            cmp = (a.size > b.size) - (a.size < b.size);
-            break;
-        case kColLocation:
-            cmp = StrCmpLogicalW(a.location.c_str(), b.location.c_str());
-            break;
-        default:
-            break;
-        }
-        if (cmp == 0) {
-            cmp = StrCmpLogicalW(a.name.c_str(), b.name.c_str());  // "natural" sort: file2 < file10
-        }
-        return asc ? cmp < 0 : cmp > 0;
-    });
 }
 
 void ExplorerWindow::ComputeCounts(Tab& tab) {
@@ -3601,6 +4082,7 @@ void ExplorerWindow::SetView(ViewMode mode) {
     ActiveTab().view = mode;
     defaultView_ = mode;
     ApplyView(activePane_);
+    StartMediaInfo(activePane_, ActiveTab());
     UpdateMenuChecks();
 }
 
@@ -3627,19 +4109,22 @@ bool ExplorerWindow::UsesThumbnails(int paneIndex) const {
         return false;
     }
     const ViewMode v = p.tabList[static_cast<size_t>(p.active)]->view;
-    return v == ViewMode::Large || v == ViewMode::Medium;
+    return v == ViewMode::Large || v == ViewMode::Medium || v == ViewMode::Small;
 }
 
-void ExplorerWindow::EnsureThumbList(int paneIndex, int size) {
+void ExplorerWindow::EnsureThumbList(int paneIndex, int size, int listKind) {
     Pane& p = panes_[paneIndex];
     if (p.thumbList && p.thumbSize == size) {
-        ListView_SetImageList(p.list, p.thumbList, LVSIL_NORMAL);
+        ListView_SetImageList(p.list, p.thumbList, listKind);
         return;
     }
+    // The list must not keep the images about to be destroyed under the other kind.
+    ListView_SetImageList(p.list, GetShellImageList(SHIL_EXTRALARGE), LVSIL_NORMAL);
+    ListView_SetImageList(p.list, smallImages_, LVSIL_SMALL);
     HIMAGELIST old = p.thumbList;
     p.thumbList = ImageList_Create(size, size, ILC_COLOR32, 64, 64);
     p.thumbSize = size;
-    ListView_SetImageList(p.list, p.thumbList, LVSIL_NORMAL);
+    ListView_SetImageList(p.list, p.thumbList, listKind);
     if (old) {
         ImageList_Destroy(old);  // LVS_SHAREIMAGELISTS: we are responsible for destroying it
     }
@@ -3683,8 +4168,16 @@ int ExplorerWindow::IconFor(int paneIndex, int systemIndex) {
     if (found != p.iconMap.end()) {
         return found->second;
     }
-    // Copies the system icon at the cell size (the 256 px "jumbo" one for large sizes).
-    HIMAGELIST src = GetShellImageList(p.thumbSize > 48 ? SHIL_JUMBO : SHIL_EXTRALARGE);
+    // Copies the system icon at the cell size, from the first list that is large enough.
+    HIMAGELIST src = nullptr;
+    for (int kind : {SHIL_LARGE, SHIL_EXTRALARGE, SHIL_JUMBO}) {
+        int w = 0;
+        int h = 0;
+        src = GetShellImageList(kind);
+        if (ImageList_GetIconSize(src, &w, &h) && w >= p.thumbSize) {
+            break;
+        }
+    }
     int index = -1;
     if (HICON icon = ImageList_GetIcon(src, systemIndex, ILD_TRANSPARENT)) {
         index = ImageList_AddIcon(p.thumbList, icon);
@@ -3696,13 +4189,12 @@ int ExplorerWindow::IconFor(int paneIndex, int systemIndex) {
 
 int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
     Pane& p = panes_[paneIndex];
-    if (ImageList_GetImageCount(p.thumbList) > kMaxThumbImages) {
+    const size_t imageBytes = static_cast<size_t>(p.thumbSize) * static_cast<size_t>(p.thumbSize) * 4;
+    if (static_cast<size_t>(ImageList_GetImageCount(p.thumbList)) > std::max<size_t>(300, kMaxThumbBytes / imageBytes)) {
         ResetThumbs(paneIndex);  // caps memory on very large folders
     }
     if (!item.isDir && p.Cur().archive.empty()) {
-        // The modification date is part of the key: a modified image is regenerated.
-        const ULONGLONG stamp = (static_cast<ULONGLONG>(item.modified.dwHighDateTime) << 32) | item.modified.dwLowDateTime;
-        std::wstring key = Lower(item.path) + L"|" + std::to_wstring(stamp);
+        std::wstring key = MediaKey(item);
         const auto found = p.thumbMap.find(key);
         if (found == p.thumbMap.end()) {
             ThumbRequest req;
@@ -3721,7 +4213,51 @@ int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
             return found->second;
         }
     }
-    return IconFor(paneIndex, item.iconIndex);
+    return IconFor(paneIndex, SystemIcon(item));
+}
+
+int ExplorerWindow::SystemIcon(const FileItem& item) {
+    if (!item.ownIcon) {
+        return item.iconIndex;
+    }
+    std::wstring key = MediaKey(item);
+    const auto found = fileIcons_.find(key);
+    if (found != fileIcons_.end()) {
+        return found->second >= 0 ? found->second : item.iconIndex;
+    }
+    if (fileIcons_.size() >= kMaxFileIcons) {
+        fileIcons_.clear();  // the visible ones are read again
+    }
+    fileIcons_.emplace(key, -2);
+    icons_.Request({item.path, std::move(key)});
+    return item.iconIndex;
+}
+
+void ExplorerWindow::OnIconDone(LPARAM lParam) {
+    const std::unique_ptr<IconResult> r(reinterpret_cast<IconResult*>(lParam));
+    if (!r) {
+        return;
+    }
+    const auto found = fileIcons_.find(r->key);
+    if (found == fileIcons_.end()) {
+        return;
+    }
+    if (r->dropped) {
+        fileIcons_.erase(found);
+        RedrawImagesSoon();  // asks again if the file is still on screen
+        return;
+    }
+    found->second = r->icon;
+    if (r->icon >= 0) {
+        RedrawImagesSoon();
+    }
+}
+
+void ExplorerWindow::RedrawImagesSoon() {
+    if (!thumbRedrawPending_) {
+        thumbRedrawPending_ = true;
+        SetTimer(hwnd_, kTimerThumbRedraw, 50, nullptr);  // coalesces the redraws
+    }
 }
 
 void ExplorerWindow::OnThumbDone(LPARAM lParam) {
@@ -3753,10 +4289,7 @@ void ExplorerWindow::OnThumbDone(LPARAM lParam) {
     if (r->bitmap) {
         found->second = ImageList_Add(p.thumbList, r->bitmap, nullptr);
         DeleteObject(r->bitmap);
-        if (!thumbRedrawPending_) {
-            thumbRedrawPending_ = true;
-            SetTimer(hwnd_, kTimerThumbRedraw, 50, nullptr);  // coalesces the redraws
-        }
+        RedrawImagesSoon();
     } else {
         found->second = -1;  // no thumbnail for this type: icon
     }
@@ -3925,7 +4458,15 @@ void ExplorerWindow::OnSearchDone(LPARAM lParam) {
     t->searchDirs = d->stats.scannedDirs;
     t->searchTruncated = d->stats.truncated;
     t->searchFound = t->allItems.size();
+    t->hasMedia = std::any_of(t->allItems.begin(), t->allItems.end(),
+                              [](const FileItem& f) { return !f.isDir && IsMediaFile(f.name); });
+    if (IsDisplayed(paneIndex, *t)) {
+        EnsureColumns(paneIndex);
+        UpdateSortHeader(paneIndex);
+    }
+    ApplyMediaInfo(t->media, t->allItems);
     ApplyFilterAndSort(paneIndex, *t, nullptr);
+    StartMediaInfo(paneIndex, *t);
     if (paneIndex == activePane_) {
         UpdateStatus();
     }
@@ -3992,6 +4533,7 @@ void ExplorerWindow::InitTree() {
     HTREEITEM fav = AddTreeItem(TVI_ROOT, T(S::TreeFavorites), L"", true, kTreeFavorites, favIcon);
     HTREEITEM pc = AddTreeItem(TVI_ROOT, T(S::TreeThisPC), L"", true, kTreeThisPC, pcIcon);
     TreeView_Expand(tree_, fav, TVE_EXPAND);
+    ReloadFavorites();
     TreeView_Expand(tree_, pc, TVE_EXPAND);
 }
 
@@ -4213,7 +4755,7 @@ void ExplorerWindow::OpenSelection() {
             OpenFromArchive(t, it.path);
         } else if (IsArchiveName(it.path)) {
             Navigate(activePane_, it.path, true);  // browsed like a folder if 7-Zip is installed
-        } else {
+        } else if (!RunScript(it.path)) {
             OpenPath(it.path, false);
         }
         return;
@@ -4240,7 +4782,7 @@ void ExplorerWindow::OpenSelection() {
             OpenFromArchive(*source, it.path);
         } else if (browse && IsArchiveName(it.path)) {
             NewTab(pane, it.path, false);
-        } else {
+        } else if (!RunScript(it.path)) {
             OpenPath(it.path, false);
         }
     }
@@ -4490,6 +5032,9 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
         if (!req.isUndo && r->undo.type != UndoType::None && !r->undo.items.empty()) {
             PushUndo(std::move(r->undo));
         }
+        if (r->undoRemoved.type != UndoType::None) {
+            PushUndo(std::move(r->undoRemoved));
+        }
 
         std::unordered_set<std::wstring> removed;
         for (const auto& p : r->removed) {
@@ -4535,6 +5080,9 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
         }
     }
     UpdateOpsState();
+    if (r && r->request.replyTo && IsWindow(r->request.replyTo)) {
+        PostMessageW(r->request.replyTo, WM_SYNC_DONE, r->changed, static_cast<LPARAM>(r->notRemoved));
+    }
     if (closeWhenIdle_ && RunningOps() == 0) {
         DestroyWindow(hwnd_);
     }
@@ -4746,7 +5294,27 @@ void ExplorerWindow::OnDrivesDone(LPARAM lParam) {
     if (!r || r->gen != drivesGen_) {
         return;  // a newer request is in progress
     }
+    const std::vector<DriveInfo> before = std::move(drives_);
     drives_ = std::move(r->drives);
+    // Tabs on a drive that was removed: refreshed, so that they leave it (see LeaveMissingFolder).
+    for (const auto& d : before) {
+        const int now = DriveIndexByRoot(drives_, d.root);
+        if (!d.ready || (now >= 0 && drives_[static_cast<size_t>(now)].ready)) {
+            continue;
+        }
+        for (int i = 0; i < 2; ++i) {
+            for (auto& t : panes_[i].tabList) {
+                if (t->searchMode || t->path.empty() || !IsSameOrInside(d.root, t->path)) {
+                    continue;
+                }
+                if (IsDisplayed(i, *t) && (i == 0 || dual_) && !t->loading) {
+                    BeginEnum(i, *t);
+                } else {
+                    t->stale = true;
+                }
+            }
+        }
+    }
     bool dropped = false;
     for (const auto& p : panes_) {
         if (p.drives && SendMessageW(p.drives, CB_GETDROPPEDSTATE, 0, 0)) {

@@ -66,7 +66,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -103,7 +103,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -128,6 +128,14 @@
     <ClCompile Include="src\Lang.cpp" />
     <ClCompile Include="src\Dialogs.cpp" />
     <ClCompile Include="src\ExplorerTools.cpp" />
+    <ClCompile Include="src\ExplorerPanes.cpp" />
+    <ClCompile Include="src\FolderSync.cpp" />
+    <ClCompile Include="src\SyncWindow.cpp" />
+    <ClCompile Include="src\DateFilter.cpp" />
+    <ClCompile Include="src\ExplorerFavorites.cpp" />
+    <ClCompile Include="src\IconLoader.cpp" />
+    <ClCompile Include="src\Sorting.cpp" />
+    <ClCompile Include="src\MediaInfo.cpp" />
     <ClCompile Include="src\Hash.cpp" />
     <ClCompile Include="src\Tools.cpp" />
     <ClCompile Include="src\UpdateCheck.cpp" />
@@ -159,6 +167,13 @@
     <ClInclude Include="src\FileOps.h" />
     <ClInclude Include="src\Lang.h" />
     <ClInclude Include="src\Dialogs.h" />
+    <ClInclude Include="src\FolderSync.h" />
+    <ClInclude Include="src\SyncWindow.h" />
+    <ClInclude Include="src\DateFilter.h" />
+    <ClInclude Include="src\IconLoader.h" />
+    <ClInclude Include="src\Sorting.h" />
+    <ClInclude Include="src\WorkQueue.h" />
+    <ClInclude Include="src\MediaInfo.h" />
     <ClInclude Include="src\Hash.h" />
     <ClInclude Include="src\UpdateCheck.h" />
     <ClInclude Include="src\Tools.h" />

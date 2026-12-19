@@ -1,5 +1,7 @@
 #include "Tools.h"
 
+#include "ShellOps.h"
+
 namespace {
 
 // Text value of a key under HKLM, in the 64-bit or 32-bit registry view.
@@ -143,20 +145,16 @@ std::wstring QuoteArg(const std::wstring& arg) {
     return out;
 }
 
-bool StartProgram(const std::wstring& exe, const std::vector<std::wstring>& args, const std::wstring& workDir,
-                  HANDLE* process) {
-    std::wstring cmd = L"\"" + exe + L"\"";
-    for (const auto& a : args) {
-        cmd += L' ';
-        cmd += QuoteArg(a);
-    }
+namespace {
+
+bool StartCommandLine(const std::wstring& exe, std::wstring cmd, const std::wstring& workDir, DWORD flags, HANDLE* process) {
     if (exe.empty() || cmd.size() > 32000) {
         return false;
     }
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr,
                         workDir.empty() ? nullptr : workDir.c_str(), &si, &pi)) {
         return false;
     }
@@ -168,6 +166,57 @@ bool StartProgram(const std::wstring& exe, const std::vector<std::wstring>& args
         CloseHandle(pi.hProcess);
     }
     return true;
+}
+
+}  // namespace
+
+bool StartProgram(const std::wstring& exe, const std::vector<std::wstring>& args, const std::wstring& workDir,
+                  HANDLE* process) {
+    std::wstring cmd = L"\"" + exe + L"\"";
+    for (const auto& a : args) {
+        cmd += L' ';
+        cmd += QuoteArg(a);
+    }
+    return StartCommandLine(exe, std::move(cmd), workDir, 0, process);
+}
+
+bool ScriptCommand(const std::wstring& path, std::wstring* exe, std::wstring* commandLine) {
+    const wchar_t* ext = PathFindExtensionW(path.c_str());
+    const bool batch = _wcsicmp(ext, L".bat") == 0 || _wcsicmp(ext, L".cmd") == 0;
+    const bool powerShell = _wcsicmp(ext, L".ps1") == 0;
+    wchar_t sys[MAX_PATH]{};
+    const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+    if ((!batch && !powerShell) || n == 0 || n >= MAX_PATH || path.find(L'"') != std::wstring::npos) {
+        return false;
+    }
+    if (powerShell) {
+        // The execution policy of Windows applies: it is never changed here.
+        *exe = JoinPath(sys, L"WindowsPowerShell\\v1.0\\powershell.exe");
+        *commandLine = L"\"" + *exe + L"\" -NoExit -File " + QuoteArg(path);
+        return IsUsable(*exe);
+    }
+    if (path.find(L'%') != std::wstring::npos || IsFromInternetZone(path)) {
+        return false;
+    }
+    // Two levels: the inner cmd runs the script, the outer one stays open whatever the script does.
+    // Inner command line: cmd /s /c ""path"" (/s removes the outer quotes). For the outer cmd the path is then
+    // outside quotes, so its special characters are escaped with "^".
+    *exe = JoinPath(sys, L"cmd.exe");
+    std::wstring escaped;
+    for (wchar_t c : path) {
+        if (wcschr(L"&|<>()^", c)) {
+            escaped += L'^';
+        }
+        escaped += c;
+    }
+    *commandLine = L"\"" + *exe + L"\" /s /k \"\"" + *exe + L"\" /s /c \"\"" + escaped + L"\"\"\"";
+    return IsUsable(*exe);
+}
+
+bool RunScript(const std::wstring& path) {
+    std::wstring exe;
+    std::wstring cmd;
+    return ScriptCommand(path, &exe, &cmd) && StartCommandLine(exe, cmd, ParentPath(path), CREATE_NEW_CONSOLE, nullptr);
 }
 
 bool OpenInEditor(const std::wstring& exe, const std::vector<std::wstring>& files, bool oneFilePerProcess) {

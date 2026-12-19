@@ -47,6 +47,7 @@ BEGIN
     BEGIN
         MENUITEM "New tab\tCtrl+T", IDM_NEW_TAB
         MENUITEM "Close tab\tCtrl+W", IDM_CLOSE_TAB
+        MENUITEM "Reopen closed tab\tCtrl+Shift+T", IDM_REOPEN_TAB
         MENUITEM "Next tab\tCtrl+Tab", IDM_NEXT_TAB
         MENUITEM "Previous tab\tCtrl+Shift+Tab", IDM_PREV_TAB
         MENUITEM SEPARATOR
@@ -134,6 +135,14 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Switch pane\tTab", IDM_SWITCH_PANE
     END
+    POPUP "&Panes"
+    BEGIN
+        MENUITEM "Swap panes\tCtrl+U", IDM_SWAP_PANES
+        MENUITEM "Same folder in the other pane\tCtrl+Shift+O", IDM_SAME_FOLDER
+        MENUITEM SEPARATOR
+        MENUITEM "Compare folders\tShift+F2", IDM_COMPARE_PANES
+        MENUITEM "Synchronize folders…\tCtrl+Shift+Y", IDM_SYNC_PANES
+    END
     POPUP "&?", HELP
     BEGIN
         MENUITEM "Keyboard shortcuts\tF1", IDM_HELP_SHORTCUTS
@@ -153,6 +162,7 @@ BEGIN
     BEGIN
         MENUITEM "Nouvel onglet\tCtrl+T", IDM_NEW_TAB
         MENUITEM "Fermer l'onglet\tCtrl+W", IDM_CLOSE_TAB
+        MENUITEM "Rouvrir l'onglet fermé\tCtrl+Maj+T", IDM_REOPEN_TAB
         MENUITEM "Onglet suivant\tCtrl+Tab", IDM_NEXT_TAB
         MENUITEM "Onglet précédent\tCtrl+Maj+Tab", IDM_PREV_TAB
         MENUITEM SEPARATOR
@@ -240,6 +250,14 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Changer de panneau\tTab", IDM_SWITCH_PANE
     END
+    POPUP "&Panneaux"
+    BEGIN
+        MENUITEM "Échanger les panneaux\tCtrl+U", IDM_SWAP_PANES
+        MENUITEM "Même dossier dans l'autre panneau\tCtrl+Maj+O", IDM_SAME_FOLDER
+        MENUITEM SEPARATOR
+        MENUITEM "Comparer les dossiers\tMaj+F2", IDM_COMPARE_PANES
+        MENUITEM "Synchroniser les dossiers…\tCtrl+Maj+Y", IDM_SYNC_PANES
+    END
     POPUP "&?", HELP
     BEGIN
         MENUITEM "Raccourcis clavier\tF1", IDM_HELP_SHORTCUTS
@@ -272,6 +290,7 @@ BEGIN
     "N",        IDM_NEW_FOLDER,       VIRTKEY, CONTROL, SHIFT
     "T",        IDM_NEW_TAB,          VIRTKEY, CONTROL
     "W",        IDM_CLOSE_TAB,        VIRTKEY, CONTROL
+    "T",        IDM_REOPEN_TAB,       VIRTKEY, CONTROL, SHIFT
     VK_F4,      IDM_CLOSE_TAB,        VIRTKEY, CONTROL
     VK_TAB,     IDM_NEXT_TAB,         VIRTKEY, CONTROL
     VK_TAB,     IDM_PREV_TAB,         VIRTKEY, CONTROL, SHIFT
@@ -292,6 +311,10 @@ BEGIN
     VK_F2,      IDM_RENAME,           VIRTKEY
     VK_ESCAPE,  IDM_ESCAPE,           VIRTKEY
     VK_RETURN,  IDM_PROPERTIES,       VIRTKEY, ALT
+    "U",        IDM_SWAP_PANES,       VIRTKEY, CONTROL
+    "O",        IDM_SAME_FOLDER,      VIRTKEY, CONTROL, SHIFT
+    VK_F2,      IDM_COMPARE_PANES,    VIRTKEY, SHIFT
+    "Y",        IDM_SYNC_PANES,       VIRTKEY, CONTROL, SHIFT
     "Z",        IDM_UNDO,             VIRTKEY, CONTROL
     "S",        IDM_FOLDER_SIZES,     VIRTKEY, CONTROL, SHIFT
     "R",        IDM_TOGGLE_REGEX,     VIRTKEY, CONTROL, SHIFT

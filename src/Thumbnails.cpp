@@ -2,13 +2,9 @@
 
 #include "ShellOps.h"
 
-#include <process.h>
-
-#include <deque>
-
 namespace {
 
-constexpr size_t kMaxQueue = 256;
+constexpr int kThreads = 3;
 
 bool IsCommonImage(const std::wstring& path) {
     static const wchar_t* kExt[] = {L".jpg", L".jpeg", L".png", L".bmp", L".gif", L".tif", L".tiff", L".webp", L".heic"};
@@ -66,7 +62,7 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
         }
     }
 
-    // Scaling (nearest neighbor) only if the thumbnail exceeds the cell.
+    // Scaling only if the thumbnail exceeds the cell: each pixel is the average of those it replaces.
     int dw = w;
     int dh = h;
     if (w > size || h > size) {
@@ -95,11 +91,26 @@ HBITMAP ComposeCell(HBITMAP src, int size) {
     const int ox = (size - dw) / 2;
     const int oy = (size - dh) / 2;
     for (int y = 0; y < dh; ++y) {
-        const int sy = (dw == w && dh == h) ? y : std::min(h - 1, y * h / dh);
+        const int y0 = y * h / dh;
+        const int y1 = std::max(y0 + 1, (y + 1) * h / dh);
         for (int x = 0; x < dw; ++x) {
-            const int sx = (dw == w && dh == h) ? x : std::min(w - 1, x * w / dw);
-            dst[static_cast<size_t>(oy + y) * static_cast<size_t>(size) + static_cast<size_t>(ox + x)] =
-                pixels[static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(sx)];
+            const int x0 = x * w / dw;
+            const int x1 = std::max(x0 + 1, (x + 1) * w / dw);
+            std::uint32_t sum[4]{};
+            for (int sy = y0; sy < y1; ++sy) {
+                for (int sx = x0; sx < x1; ++sx) {
+                    const std::uint32_t px = pixels[static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(sx)];
+                    for (int c = 0; c < 4; ++c) {
+                        sum[c] += (px >> (8 * c)) & 0xFF;
+                    }
+                }
+            }
+            const std::uint32_t n = static_cast<std::uint32_t>((y1 - y0) * (x1 - x0));
+            std::uint32_t out32 = 0;
+            for (int c = 0; c < 4; ++c) {
+                out32 |= ((sum[c] + n / 2) / n) << (8 * c);
+            }
+            dst[static_cast<size_t>(oy + y) * static_cast<size_t>(size) + static_cast<size_t>(ox + x)] = out32;
         }
     }
     return cell;
@@ -129,18 +140,6 @@ HBITMAP MakeThumbnail(const ThumbRequest& r) {
     return cell;
 }
 
-}  // namespace
-
-struct ThumbnailLoader::State {
-    HWND hwnd = nullptr;
-    SRWLOCK lock = SRWLOCK_INIT;
-    CONDITION_VARIABLE cv = CONDITION_VARIABLE_INIT;
-    std::deque<ThumbRequest> queue;
-    bool stop = false;
-};
-
-namespace {
-
 void PostResult(HWND hwnd, std::unique_ptr<ThumbResult> result) {
     HBITMAP bmp = result->bitmap;
     if (PostMessageW(hwnd, WM_THUMB_DONE, 0, reinterpret_cast<LPARAM>(result.get()))) {
@@ -150,100 +149,34 @@ void PostResult(HWND hwnd, std::unique_ptr<ThumbResult> result) {
     }
 }
 
+std::unique_ptr<ThumbResult> ResultOf(const ThumbRequest& request) {
+    auto result = std::make_unique<ThumbResult>();
+    result->pane = request.pane;
+    result->epoch = request.epoch;
+    result->key = request.key;
+    return result;
+}
+
 }  // namespace
 
-ThumbnailLoader::ThumbnailLoader() : state_(std::make_shared<State>()) {}
-
-ThumbnailLoader::~ThumbnailLoader() {
-    Stop();
-}
-
 bool ThumbnailLoader::Start(HWND notify) {
-    if (thread_) {
-        return true;
-    }
-    state_->hwnd = notify;
-    // The thread keeps its own reference to the state: it can briefly outlive the object
-    // if an extraction blocks (network share) at shutdown.
-    auto* arg = new std::shared_ptr<State>(state_);
-    const uintptr_t th = _beginthreadex(
-        nullptr, 0,
-        [](void* p) -> unsigned {
-            std::unique_ptr<std::shared_ptr<State>> holder(static_cast<std::shared_ptr<State>*>(p));
-            State& s = **holder;
-            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            for (;;) {
-                ThumbRequest req;
-                AcquireSRWLockExclusive(&s.lock);
-                while (s.queue.empty() && !s.stop) {
-                    SleepConditionVariableSRW(&s.cv, &s.lock, INFINITE, 0);
-                }
-                if (s.stop) {
-                    ReleaseSRWLockExclusive(&s.lock);
-                    break;
-                }
-                req = std::move(s.queue.back());  // LIFO: most recently displayed items first
-                s.queue.pop_back();
-                ReleaseSRWLockExclusive(&s.lock);
-
-                auto result = std::make_unique<ThumbResult>();
-                result->pane = req.pane;
-                result->epoch = req.epoch;
-                result->key = req.key;
-                result->bitmap = MakeThumbnail(req);
-                PostResult(s.hwnd, std::move(result));
-            }
-            if (SUCCEEDED(co)) {
-                CoUninitialize();
-            }
-            return 0;
-        },
-        arg, 0, nullptr);
-    if (!th) {
-        delete arg;
-        return false;
-    }
-    thread_ = reinterpret_cast<HANDLE>(th);
-    return true;
-}
-
-void ThumbnailLoader::Stop() {
-    if (!thread_) {
-        return;
-    }
-    AcquireSRWLockExclusive(&state_->lock);
-    state_->stop = true;
-    state_->queue.clear();
-    ReleaseSRWLockExclusive(&state_->lock);
-    WakeAllConditionVariable(&state_->cv);
-    WaitForSingleObject(thread_, 2000);
-    CloseHandle(thread_);
-    thread_ = nullptr;
+    hwnd_ = notify;
+    return queue_.Start(kThreads, [notify](const ThumbRequest& request) {
+        auto result = ResultOf(request);
+        result->bitmap = MakeThumbnail(request);
+        PostResult(notify, std::move(result));
+    });
 }
 
 void ThumbnailLoader::Request(ThumbRequest request) {
-    std::unique_ptr<ThumbResult> dropped;
-    AcquireSRWLockExclusive(&state_->lock);
-    state_->queue.push_back(std::move(request));
-    if (state_->queue.size() > kMaxQueue) {
+    if (const auto old = queue_.Push(std::move(request))) {
         // Item scrolled off screen long ago: report it so that it is requested again.
-        dropped = std::make_unique<ThumbResult>();
-        dropped->pane = state_->queue.front().pane;
-        dropped->epoch = state_->queue.front().epoch;
-        dropped->key = state_->queue.front().key;
+        auto dropped = ResultOf(*old);
         dropped->dropped = true;
-        state_->queue.pop_front();
-    }
-    ReleaseSRWLockExclusive(&state_->lock);
-    WakeConditionVariable(&state_->cv);
-    if (dropped) {
-        PostResult(state_->hwnd, std::move(dropped));
+        PostResult(hwnd_, std::move(dropped));
     }
 }
 
 void ThumbnailLoader::Cancel(int pane) {
-    AcquireSRWLockExclusive(&state_->lock);
-    auto& q = state_->queue;
-    q.erase(std::remove_if(q.begin(), q.end(), [&](const ThumbRequest& r) { return r.pane == pane; }), q.end());
-    ReleaseSRWLockExclusive(&state_->lock);
+    queue_.RemoveIf([pane](const ThumbRequest& r) { return r.pane == pane; });
 }

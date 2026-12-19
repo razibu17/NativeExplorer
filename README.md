@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.4.1**
+**Version 0.5**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies. If 7-Zip, WinRAR or Notepad++ is installed, it can use them.
@@ -21,6 +21,7 @@ The user interface is available in **English (US)** and **French**; see [Languag
 6. [Undo (Ctrl+Z)](#undo-ctrlz)
 7. [Folder sizes and free space](#folder-sizes-and-free-space)
 8. [Archives](#archives)
+   - [Compare and synchronize folders](#compare-and-synchronize-folders)
 9. [Language](#language)
 10. [Keyboard shortcuts](#keyboard-shortcuts)
 11. [Building](#building)
@@ -45,8 +46,8 @@ Ready-to-run builds are on the repository's **Releases** page. Each release has:
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
 
 ```powershell
-Get-FileHash .\NativeExplorer-v0.4.1-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-Get-FileHash .\NativeExplorer-v0.4.1-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+Get-FileHash .\NativeExplorer-v0.5-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.5-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
 ```
 
 The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
@@ -57,14 +58,19 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 
 | Area | What you get |
 |---|---|
-| **Tabs** | Up to 32 tabs per pane. Tabs are restored at the next start. Middle-click a folder to open it in a new tab. |
-| **Dual pane** | Two independent panes (F9), each with its own tabs and drive selector. F6 / Shift+F6 copy or move to the other pane. |
+| **Tabs** | Up to 32 tabs per pane. Tabs are restored at the next start. Middle-click a folder to open it in a new tab. Ctrl+Shift+T reopens the last closed tabs (up to 20 of the session), with their history. |
+| **Dual pane** | Two independent panes (F9), each with its own tabs and drive selector. F6 / Shift+F6 copy or move to the other pane. Swap panes, open the same folder in the other pane, [compare and synchronize folders](#compare-and-synchronize-folders). |
 | **Drive selector** | A dropdown at the left of each pane's tab row lists every drive with its icon, label and free space. Alt+F1 / Alt+F2 open it. |
-| **Folder tree** | Favorites (personal folders) and "This PC". The tree follows the current folder and updates when a USB drive is plugged in or removed. |
-| **Views** | Large icons and medium icons (both with thumbnails), small icons, list, details. Ctrl+mouse wheel switches view. |
+| **Folder tree** | Favorites and "This PC". Right-click a folder and choose *Add to favorites* to pin it below the personal folders; right-click a pinned folder to move or remove it. One that is not available (network, USB drive) stays in the list. The tree follows the current folder and updates when a USB drive is plugged in or removed. |
+| **Views** | Large (192 px), medium (96 px) and small icons (32 px), all with thumbnails; list; details. Ctrl+mouse wheel switches view. |
+| **Media columns** | *Dimensions* (pictures and videos) and *Length* (videos) in the details view, with sorting. They appear when the folder contains pictures or videos; right-click the column headers to always or never show them. |
+| **More columns** | *Date created* and *Attributes* (R read-only, H hidden, S system, A archive, C compressed, E encrypted, L link, O offline), with sorting. Off by default: right-click the column headers. |
+| **Scripts** | Opening a `.bat`, `.cmd` or `.ps1` file runs it in its own folder, in a console that **stays open** so that its messages can be read. See [Security notes](#security-notes). |
+| **Missing folders** | When the current folder is deleted, or its drive removed, the tab opens the nearest existing parent (or the home folder). Back returns to it once it exists again. |
 | **Preview pane** | Alt+P. Shows images, text and source files, plus the Shell preview handlers (PDF, Office…), which run **out of process**. |
-| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes, `ext:` and `size:` filters. |
+| **Search** | Live filter of the current folder, or recursive search in the background. Wildcards, `;`-separated lists, **regular expressions**, `file:` / `dir:` prefixes, `ext:`, `size:` and `date:` filters. |
 | **Background navigation** | Opening a folder, Back/Forward, restored tabs, shortcuts and the tree are checked and loaded on background threads. An unreachable network share never freezes the window. |
+| **Fast lists** | The names appear at once; the icons of programs and shortcuts, and the thumbnails, follow in the background for the rows on screen. A refresh that finds nothing new leaves the list alone. On solid-state drives, a recursive search reads several folders at the same time. |
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
 | **Undo** | Ctrl+Z undoes the last copy, move, rename, Recycle Bin deletion, extraction or compression. |
@@ -146,9 +152,9 @@ Start the query with a type prefix. It works in both normal and regex mode, in t
 
 The French aliases `fichier:` and `dossier:` work too. Prefixes are case-insensitive, and spaces after the colon are ignored.
 
-### Extension and size
+### Extension, size and date
 
-These options can go **anywhere** in the query, separated by spaces. You can combine them with each other, with a name pattern and with `file:`. They keep only files, since folders have no size.
+These options can go **anywhere** in the query, separated by spaces. You can combine them with each other, with a name pattern and with `file:`. `ext:` and `size:` keep only files; `date:` also finds folders.
 
 | Option | Matches |
 |---|---|
@@ -158,13 +164,19 @@ These options can go **anywhere** in the query, separated by spaces. You can com
 | `size:1MB-1GB` | between 1 MB and 1 GB (inclusive) |
 | `size:5MB` | from 5 MB up to, but not including, 6 MB. A value in bytes (`size:512`) is exact |
 | `size:empty` | empty files (0 bytes) |
+| `date:today`, `date:yesterday` | modified today, yesterday |
+| `date:7d` | modified in the last 7 days (since midnight, 7 days ago) |
+| `date:2026`, `date:2026-12`, `date:2026-12-19` | modified in that year, month or day |
+| `date:2026-12-01..2026-12-15` | between two dates, both included (days, months, years or words) |
+| `date:>2026-01-31` | after that day. Also `<`, `>=`, `<=` |
 
-- **French aliases:** `taille:` works as well as `size:`, and `vide` as well as `empty`.
+- **French aliases:** `taille:` works as well as `size:`, and `vide` as well as `empty`. Dates accept `aujourd'hui`, `hier` and `7j`.
 - **Units:** `B`, `KB`, `MB`, `GB`, `TB`, or the French `o`/`Ko`/`Mo`/`Go`/`To`, with `k`/`m`/`g`/`t` as short forms. They are case-insensitive and base 1024, like the Size column. Decimals can use a point or a comma (`size:>1.5GB`).
 - **Errors:** an invalid value is reported in the status bar.
 
 **Examples**
 - `report ext:pdf size:>1MB`: PDFs whose name contains "report" and that are larger than 1 MB
+- `dir: date:today`: folders changed today
 - `ext:mp4,mkv size:>1GB`: videos larger than 1 GB (with "Subfolders", across the whole tree)
 - `rapport ext:pdf taille:>1Mo`: the same kind of query with the French aliases
 - `^IMG_ ext:jpg` in regex mode: JPEG files whose name starts with "IMG_"
@@ -246,6 +258,34 @@ Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-
 
 ---
 
+## Compare and synchronize folders
+
+Both commands need two panes (F9), each showing an ordinary folder.
+
+**Compare folders** (Shift+F2) selects, in each pane, the files that are missing on the other side, newer than there, or of the same date with another size. Subfolders are not compared. F6 then copies the selection of the active pane.
+
+**Synchronize folders** (Ctrl+Shift+Y) compares both folders, with their subfolders, and lists the differences with a proposed action:
+
+| Situation | Default | With *Mirror* |
+|---|---|---|
+| File on the left only | copy to the right | copy to the right |
+| File on the right only | copy to the left | **delete on the right** |
+| Newer on the left | replace on the right | replace on the right |
+| Newer on the right | replace on the left | replace on the right, with a warning |
+| Same date, different size (or content) | nothing | nothing |
+
+Click the *Action* column, or press Space, to change the action of a file or of the whole selection. *Compare content* reads the files of the same size instead of trusting their dates. Nothing is changed before you press *Synchronize…* and confirm the summary.
+
+- Dates less than 2 seconds apart are equal (precision of FAT and exFAT drives).
+- Junctions and symbolic links are never followed or replaced. Hidden system files (`desktop.ini`, `$RECYCLE.BIN`…) are ignored. Online-only files are compared by date and size, never downloaded for the comparison.
+- A folder that cannot be read completely is left out: its files are never taken for missing ones.
+- A file that changed after the comparison is skipped and reported.
+- Windows asks before replacing files, as for any copy. Deletions come last, only if every copy succeeded, and go to the Recycle Bin.
+- Ctrl+Z undoes the deletions, then the new copies. It **cannot** bring back replaced files.
+- Empty folders are neither created nor deleted.
+
+---
+
 ## Language
 
 The interface is available in **English (US)** and **French**.
@@ -253,7 +293,7 @@ The interface is available in **English (US)** and **French**.
 - **Default:** French when the Windows display language is French, English otherwise.
 - **Switching:** *View → Language* (*Affichage → Langue*) offers *Automatic (Windows language)*, *Français* and *English (US)*. The change applies immediately to menus, toolbar tooltips, column headers, the tree, the status bar, dialogs and help; no restart is needed. The choice is saved.
 - **Sizes** follow the language: `3.4 KB` in English, `3,4 Ko` in French.
-- **Search keywords** are accepted in both languages whatever the interface language (`file:`/`fichier:`, `dir:`/`dossier:`, `size:`/`taille:`, `empty`/`vide`, `MB`/`Mo`…).
+- **Search keywords** are accepted in both languages whatever the interface language (`file:`/`fichier:`, `dir:`/`dossier:`, `size:`/`taille:`, `empty`/`vide`, `today`/`aujourd'hui`, `MB`/`Mo`…).
 - **What stays in the Windows language:** everything Windows itself draws or names, such as the Shell context menu, copy progress and conflict dialogs, file type names ("File folder"), drive names ("Local Disk") and system error messages.
 - **For developers:** every interface string is in `src/Strings.inc`, one entry per string with its English text and its French translation (`NE_STR(Id, L"English", L"Français")`). The test suite checks that both texts exist and use the same `printf` specifiers.
 
@@ -274,9 +314,14 @@ Press **F1** in the app to see the same list.
 | Tabs and panes | |
 |---|---|
 | Ctrl+T / Ctrl+W (Ctrl+F4) | New tab / close tab |
+| Ctrl+Shift+T | Reopen the last closed tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | F9 | Dual pane |
 | Tab | Switch pane |
+| Ctrl+U | Swap panes |
+| Ctrl+Shift+O | Open the same folder in the other pane |
+| Shift+F2 | Compare folders |
+| Ctrl+Shift+Y | Synchronize folders |
 | Ctrl+Shift+E | Folder tree |
 | Alt+P | Preview pane |
 
@@ -339,14 +384,16 @@ NativeExplorer.exe /select,D:\a.txt  # opens the parent folder and selects the f
 
 ## Tests
 
-The `tests` folder holds three automated test suites. `FileOpsTest.cpp` runs the **real** file-operation code against real files:
+The `tests` folder holds five automated test suites. `FileOpsTest.cpp` runs the **real** file-operation code against real files:
 - copy, same-folder copy (automatic "- Copy" rename; Windows names it in its own language), move, Recycle Bin, and every undo path
 - SHA-256 checks of every file before and after each step
 - name matching (wildcards, `;` lists, regex, invalid regex, type prefixes, `ext:` and `size:` options)
 - the interface string table (both languages present, matching format specifiers, size formatting)
 - folder-size computation and cancellation
 - SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting, 7-Zip and WinRAR version check without network access (`ToolsTest.cpp`)
+- sort order compared with the Windows function that Explorer uses, detection of a refresh without change, search on one and several threads (same results, limit, cancellation, links not followed), `date:` option (`ListTest.cpp`)
 - archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. This needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
+- folder comparison and synchronization, mirror and undo, unreadable folders, junctions, files that change in between, media columns, scripts run from folders with unusual names (`SyncTest.cpp`)
 - the "move into the same folder" and "copy a folder into itself" guards
 
 ```powershell
@@ -374,8 +421,17 @@ src/
   DragDrop.*          drop target (delegates to the Shell) and drag source
   Preview.*           preview pane (images via WIC, text, out-of-process preview handlers)
   Thumbnails.*        background thumbnail loader
+  IconLoader.*        background loader of the icons that belong to a single file
+  WorkQueue.h         worker threads shared by these two loaders, most recent request first
+  Sorting.*           columns and sort order, detection of an unchanged listing
+  DateFilter.*        "date:" search option
   TabStrip.*          custom-drawn tab strip
   Lang.*, Strings.inc interface language (English / French) and the string table
+  ExplorerPanes.cpp   main window commands on both panes: swap, same folder, compare, synchronize
+  ExplorerFavorites.cpp  pinned favorites of the tree
+  FolderSync.*        folder comparison and synchronization plan (no window)
+  SyncWindow.*        synchronization window
+  MediaInfo.*         dimensions and length of pictures and videos (Windows property system)
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
   Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
@@ -390,13 +446,15 @@ tests/
   FileOpsTest.cpp     automated file-operation test suite
   ToolsTest.cpp       hashes, argument quoting, starting an editor
   ArchiveTest.cpp     archives
-  run-tests.ps1       builds and runs the three suites
+  ListTest.cpp        sorting, refresh, recursive search, date filter
+  SyncTest.cpp        folder synchronization, media columns, scripts
+  run-tests.ps1       builds and runs the five suites
 third_party/
   bit7z/              bit7z 4.1.0 source code (MPL-2.0)
   7zip/               interface headers of 7-Zip (LGPL)
 ```
 
-Background work never touches the UI from another thread. Directory listing, search, thumbnails, folder sizes, the drive list and file operations all run on worker threads and post their results to the window (`WM_APP + n` messages, see `resource.h`). Results that arrive after you have navigated away are discarded using per-tab generation counters and tab ids.
+Background work never touches the UI from another thread. Directory listing, search, icons, thumbnails, folder sizes, the drive list and file operations all run on worker threads and post their results to the window (`WM_APP + n` messages, see `resource.h`). Results that arrive after you have navigated away are discarded using per-tab generation counters and tab ids.
 
 ---
 
@@ -404,7 +462,7 @@ Background work never touches the UI from another thread. Directory listing, sea
 
 Settings are stored per user in `HKEY_CURRENT_USER\Software\NativeExplorer`:
 - theme, language, dual pane, tree, preview, hidden files, recursive search, regex mode
-- default view, text size and splitter positions
+- default view, optional columns, pinned favorites, text size and splitter positions
 - open tabs and window placement
 - weekly version check: your choice, the dates of the last check and the last versions announced
 
@@ -417,17 +475,18 @@ Delete the key to reset everything.
 - **Binary mitigations:** DEP (NX), ASLR with high-entropy addresses, Control Flow Guard (`/guard:cf`), CET shadow-stack compatibility (`/CETCOMPAT`), `/GS` and `/sdl`. Check them with `dumpbin /headers /loadconfig NativeExplorer.exe`.
 - **DLL loading (no DLL planting):** DLLs are searched in System32 only, never in the executable's folder (for example `Downloads`) or the current directory.
   - The first thing the process does is call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, `SetDllDirectory("")` and safe `SearchPath` mode.
-  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`, `winhttp`, `version`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
+  - The system DLLs that are not KnownDLLs (`comctl32`, `dwmapi`, `uxtheme`, `mpr`, `bcrypt`, `winhttp`, `version`, `propsys`) are **delay-loaded**, so they load after that call, from System32 (comctl32 v6 from WinSxS).
   - The image is linked with `/DEPENDENTLOADFLAG:0x800`, so the loader resolves its remaining static imports from System32.
 - **Image-load policy:** the process refuses DLLs from network shares and DLLs written by low-integrity processes, and prefers System32 images (`ProcessImageLoadPolicy`). It also terminates on heap corruption.
 - **Deliberately not enabled:** Arbitrary Code Guard, the extension-point disable policy, strict handle checks and signed-images-only. They would break legitimate third-party shell extensions that Windows loads into the process (context-menu handlers, .NET-based extensions, accessibility tools). Spectre-mitigated libraries (`/Qspectre`) are not used.
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
-- **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats.
+- **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats. Their dimensions and length are read for common image and video formats only.
 - **External programs** (7-Zip, WinRAR, Notepad++, Notepad) are located through `HKEY_LOCAL_MACHINE`, `Program Files` and System32 only, never through `PATH` or per-user settings, and started by absolute path without a command interpreter.
 - **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date:** it reads the archives inside Native Explorer's process, so a flaw in it would affect this program as well.
 - **Internet access:** the only connections that the program makes by itself are those of the weekly version check, off until you accept it. It sends one HTTPS request to `github.com/ip7z/7zip` for 7-Zip and one to the winget catalog on `api.github.com` for WinRAR, each only if the program is installed, without cookies, credentials or any information about you or your files. GitHub sees your IP address. Only version numbers are read from the answers.
 - **bit7z** is compiled into the program, so it is only updated with a new version of Native Explorer. A weekly GitHub Actions job (`.github/workflows/check-bit7z.yml`) compares it with the latest release and the published security advisories, and opens an issue when an update is needed.
 - **Hostile archives:** entries with `..`, an absolute path, a drive letter or a name that Windows cannot hold are left out and reported, as are symbolic and hard links. When 7-Zip or WinRAR does the extraction, their own protections apply.
+- **Scripts:** opening a `.ps1` file runs it, while Windows opens it in an editor by default. The PowerShell execution policy of Windows applies and is never bypassed. `.bat` and `.cmd` files that come from the Internet, or whose path contains `%`, go through the normal Windows launch instead: the Windows security warning is kept, but the console can then close by itself.
 - **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
 - **Renaming** rejects names containing path separators or reserved characters, so a rename can never move a file somewhere else.
 
@@ -442,12 +501,12 @@ Delete the key to reset everything.
 
 **Ideas for future versions**
 - "Copy with verification": compare SHA-256 hashes after copying, for backups.
-- Jump to the nearest existing parent when the current folder disappears (USB drive removed).
 - Remember the last folder per drive and per pane.
-- Swap panes (Ctrl+U), open the same folder in the other pane, compare and synchronize folders.
-- Batch rename, reopen a closed tab (Ctrl+Shift+T).
-- Breadcrumb address bar, editable favorites, recent folders.
-- More columns (created date, attributes, image dimensions), with column widths and sort order saved per folder.
+- Batch rename, preview with the Space key.
+- Windows context menu in a separate process, so that a faulty shell extension cannot close the window.
+- Breadcrumb address bar, recent folders.
+- View, column widths and sort order saved per folder.
+- Search inside files.
 - Raise the warning level to `/W4` + `/analyze`, and add unit tests for the path helpers in `Common.h`.
 
 ---
@@ -457,7 +516,7 @@ Delete the key to reset everything.
 Releases are built and published by GitHub Actions (`.github/workflows/release.yml`):
 
 1. Set the new version in `src/resource.h` (`APP_VERSION_MAJOR`, `APP_VERSION_MINOR`, `APP_VERSION_PATCH`, `APP_VERSION_STR`, `APP_VERSION_WSTR`) and at the top of this README, then commit.
-2. Tag and push: `git tag -a v0.5 -m "Native Explorer 0.5"` then `git push origin main v0.5`.
+2. Tag and push: `git tag -a v0.6 -m "Native Explorer 0.6"` then `git push origin main v0.6`.
 
 The workflow then:
 - checks that the tag matches `APP_VERSION_STR` (it stops otherwise);

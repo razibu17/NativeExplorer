@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Common.h"
+#include "WorkQueue.h"
 
 struct ThumbRequest {
     int pane = 0;
@@ -20,22 +20,16 @@ struct ThumbResult {
     bool dropped = false;      // request dropped (queue full): ask again later
 };
 
-// Generates thumbnails on a dedicated thread. The Shell's thumbnail extractors
+// Generates thumbnails on a few threads. The Shell's thumbnail extractors
 // run isolated out of process (Windows' default behavior).
 class ThumbnailLoader {
 public:
-    ThumbnailLoader();
-    ~ThumbnailLoader();
-    ThumbnailLoader(const ThumbnailLoader&) = delete;
-    ThumbnailLoader& operator=(const ThumbnailLoader&) = delete;
-
     bool Start(HWND notify);
-    void Stop();
+    void Stop() { queue_.Stop(); }
     void Request(ThumbRequest request);
     void Cancel(int pane);
 
 private:
-    struct State;
-    std::shared_ptr<State> state_;
-    HANDLE thread_ = nullptr;
+    HWND hwnd_ = nullptr;
+    WorkQueue<ThumbRequest> queue_;
 };

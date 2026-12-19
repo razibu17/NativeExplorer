@@ -1,4 +1,5 @@
-﻿# Builds and runs the test benches: FileOpsTest (file operations), ToolsTest (hashes, programs) and ArchiveTest.
+﻿# Builds and runs the test benches: FileOpsTest (file operations), ToolsTest (hashes, programs), ArchiveTest,
+# SyncTest (folder synchronization, media columns, scripts) and ListTest (sorting, search, date filter).
 # Usage: powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-OtherVolume E:\]
 #   -OtherVolume: folder on another volume, to test copy/move between volumes.
 # The tests create random files in %TEMP%, check their SHA-256 hashes, then clean up.
@@ -14,13 +15,15 @@ New-Item -ItemType Directory $out -Force | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-# Three test programs, built and run at the same time.
+# Five test programs, built and run at the same time.
 $opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /Od /MP /DFILEOPS_TEST /I`"$src`""
-$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib"
+$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib propsys.lib"
 $programs = [ordered]@{
-    FileOpsTest = 'FileOps.cpp', 'ShellOps.cpp', 'Lang.cpp'
-    ToolsTest   = 'Tools.cpp', 'UpdateCheck.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
-    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'Lang.cpp'
+    FileOpsTest = 'FileOps.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ListTest    = 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ToolsTest   = 'Tools.cpp', 'UpdateCheck.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    SyncTest    = 'FolderSync.cpp', 'FileOps.cpp', 'Tools.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
 }
 $builds = foreach ($name in $programs.Keys) {
     $exe = Join-Path $out "$name.exe"
