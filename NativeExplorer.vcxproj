@@ -134,6 +134,7 @@
     <ClCompile Include="src\ExplorerViews.cpp" />
     <ClCompile Include="src\Breadcrumb.cpp" />
     <ClCompile Include="src\Animation.cpp" />
+    <ClCompile Include="src\SilentVideo.cpp" />
     <ClCompile Include="src\VideoPlayer.cpp" />
     <ClCompile Include="src\VideoSource.cpp" />
     <ClCompile Include="src\PictureLoader.cpp" />
@@ -185,6 +186,7 @@
     <ClInclude Include="src\FolderSync.h" />
     <ClInclude Include="src\Breadcrumb.h" />
     <ClInclude Include="src\Animation.h" />
+    <ClInclude Include="src\SilentVideo.h" />
     <ClInclude Include="src\VideoPlayer.h" />
     <ClInclude Include="src\VideoSource.h" />
     <ClInclude Include="src\PictureLoader.h" />

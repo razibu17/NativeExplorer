@@ -27,7 +27,8 @@ void Check(const std::wstring& what, bool ok) {
 }
 
 // Two seconds: red, then blue. The top left corner is always green.
-bool MakeVideo(const std::wstring& path, UINT fps, UINT rotation, int images) {
+// sound: with a silent sound track.
+bool MakeVideo(const std::wstring& path, UINT fps, UINT rotation, int images, bool sound = false) {
     ComPtr<IMFSinkWriter> writer;
     ComPtr<IMFMediaType> out;
     ComPtr<IMFMediaType> in;
@@ -43,7 +44,38 @@ bool MakeVideo(const std::wstring& path, UINT fps, UINT rotation, int images) {
         FAILED(MFCreateMediaType(in.Put())) || !common(out.Get(), MFVideoFormat_H264) || !common(in.Get(), MFVideoFormat_RGB32) ||
         FAILED(out->SetUINT32(MF_MT_AVG_BITRATE, 1'000'000)) || FAILED(out->SetUINT32(MF_MT_VIDEO_ROTATION, rotation)) ||
         FAILED(in->SetUINT32(MF_MT_DEFAULT_STRIDE, kWidth * 4)) || FAILED(writer->AddStream(out.Get(), &stream)) ||
-        FAILED(writer->SetInputMediaType(stream, in.Get(), nullptr)) || FAILED(writer->BeginWriting())) {
+        FAILED(writer->SetInputMediaType(stream, in.Get(), nullptr))) {
+        return false;
+    }
+    if (sound) {
+        constexpr UINT kRate = 48000;
+        ComPtr<IMFMediaType> aac;
+        ComPtr<IMFMediaType> pcm;
+        ComPtr<IMFMediaBuffer> buffer;
+        ComPtr<IMFSample> sample;
+        BYTE* bytes = nullptr;
+        DWORD track = 0;
+        auto type = [](IMFMediaType* t, const GUID& format) {
+            return SUCCEEDED(t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) && SUCCEEDED(t->SetGUID(MF_MT_SUBTYPE, format)) &&
+                   SUCCEEDED(t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16)) && SUCCEEDED(t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1)) &&
+                   SUCCEEDED(t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate));
+        };
+        const DWORD size = kRate * 2 * static_cast<DWORD>(images) / fps;
+        if (FAILED(MFCreateMediaType(aac.Put())) || FAILED(MFCreateMediaType(pcm.Put())) || !type(aac.Get(), MFAudioFormat_AAC) ||
+            !type(pcm.Get(), MFAudioFormat_PCM) || FAILED(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12000)) ||
+            FAILED(writer->AddStream(aac.Get(), &track)) || FAILED(writer->SetInputMediaType(track, pcm.Get(), nullptr)) ||
+            FAILED(writer->BeginWriting()) || FAILED(MFCreateMemoryBuffer(size, buffer.Put())) ||
+            FAILED(buffer->Lock(&bytes, nullptr, nullptr))) {
+            return false;
+        }
+        memset(bytes, 0, size);
+        buffer->Unlock();
+        buffer->SetCurrentLength(size);
+        if (FAILED(MFCreateSample(sample.Put())) || FAILED(sample->AddBuffer(buffer.Get())) || FAILED(sample->SetSampleTime(0)) ||
+            FAILED(sample->SetSampleDuration(10'000'000ll * images / fps)) || FAILED(writer->WriteSample(track, sample.Get()))) {
+            return false;
+        }
+    } else if (FAILED(writer->BeginWriting())) {
         return false;
     }
     for (int i = 0; i < images; ++i) {
@@ -294,6 +326,36 @@ void TestPlayer(const std::wstring& base, const std::wstring& video) {
     Check(L"deleted while it plays", DeleteFileW((copy + L"2").c_str()) && !Exists(copy + L"2"));
     const double before = g_player.Position();
     Check(L"goes on playing", PumpUntil([&] { return std::abs(g_player.Position() - before) > 0.2; }, 3000));
+
+    const std::wstring heard = JoinPath(base, L"sound.mp4");
+    if (MakeVideo(heard, 30, 0, 60, true)) {
+        Check(L"with sound", Open(h, heard) && !g_player.NoSound());
+        // The name of a sound format that does not exist: no decoder, like Dolby or DTS on many computers.
+        std::string data = ReadBytes(heard);
+        const size_t at = data.find("mp4a");
+        Check(L"sound track found", at != std::string::npos);
+        if (at != std::string::npos) {
+            data.replace(at, 4, "zzzz");
+            const std::wstring unknown = JoinPath(base, L"unknown.mp4");
+            WriteBytes(unknown, data);
+            Check(L"unknown sound: opens without it", Open(h, unknown) && g_player.NoSound() && g_player.Size().cx == 320 &&
+                                                          std::abs(g_player.Length() - 2) < 0.1);
+            g_player.Place({0, 0, 320, 240}, RGB(0, 0, 0));
+            g_player.Play(true);
+            Check(L"unknown sound: plays", PumpUntil([] { return g_player.Position() > 0.4; }, 5000));
+            g_player.Seek(1.5, true);
+            Check(L"unknown sound: changes place", PumpUntil([] { return g_player.Position() >= 1.5; }, 3000));
+            Check(L"unknown sound: starts again at the end", PumpUntil([] { return g_player.Position() < 1; }, 3000));
+            g_player.Close();
+            Pump(300);
+            const HANDLE alone = CreateFileW(unknown.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            Check(L"unknown sound: file free after Close", alone != INVALID_HANDLE_VALUE);
+            CloseHandle(alone);
+        }
+        Check(L"the next one has its sound again", Open(h, heard) && !g_player.NoSound());
+    } else {
+        wprintf(L"  skipped: Windows has no sound encoder here\n");
+    }
 
     const std::string bytes = ReadBytes(video);
     const std::pair<const wchar_t*, std::string> bad[] = {

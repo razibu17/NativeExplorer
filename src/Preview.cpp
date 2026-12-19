@@ -612,13 +612,30 @@ RECT PreviewHost::ControlsRect() const {
     return rc;
 }
 
+RECT PreviewHost::NoticeRect() const {
+    RECT rc = ControlsRect();
+    rc.bottom = rc.top;
+    if (video_.NoSound()) {
+        HDC hdc = GetDC(hwnd_);
+        HGDIOBJ old = font_ ? SelectObject(hdc, font_) : nullptr;
+        RECT text{0, 0, std::max(1L, rc.right - 2 * DpiScale(hwnd_, 8)), 0};
+        DrawTextW(hdc, T(S::PreviewNoSound), -1, &text, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+        if (old) {
+            SelectObject(hdc, old);
+        }
+        ReleaseDC(hwnd_, hdc);
+        rc.top = std::max(0L, rc.bottom - text.bottom - 2 * DpiScale(hwnd_, 6));
+    }
+    return rc;
+}
+
 void PreviewHost::PlaceVideo() {
     if (!video_.Ready()) {
         return;
     }
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    rc.bottom = ControlsRect().top;
+    rc.bottom = NoticeRect().top;
     const int margin = DpiScale(hwnd_, 8);
     const int availW = std::max(1, static_cast<int>(rc.right) - 2 * margin);
     const int availH = std::max(1, static_cast<int>(rc.bottom) - 2 * margin);
@@ -668,7 +685,8 @@ PreviewHost::Part PreviewHost::PartAt(POINT pt) const {
     for (const Part part : {Part::Play, Part::Sound, Part::Bar}) {
         const RECT rc = PartRect(part);
         if (PtInRect(&rc, pt)) {
-            return part == Part::Bar && video_.Length() <= 0 ? Part::None : part;
+            const bool usable = part == Part::Bar ? video_.Length() > 0 : part != Part::Sound || !video_.NoSound();
+            return usable ? part : Part::None;
         }
     }
     const RECT bar = ControlsRect();
@@ -682,6 +700,17 @@ void PreviewHost::PaintControls(HDC hdc) {
     const RECT all = ControlsRect();
     FillRect(hdc, &all, theme::Brush(pal_->chrome));
     SetBkMode(hdc, TRANSPARENT);
+    const bool noSound = video_.NoSound();
+    if (noSound) {
+        RECT notice = NoticeRect();
+        InflateRect(&notice, -DpiScale(hwnd_, 8), -DpiScale(hwnd_, 6));
+        HGDIOBJ old = font_ ? SelectObject(hdc, font_) : nullptr;
+        SetTextColor(hdc, pal_->subtext);
+        DrawTextW(hdc, T(S::PreviewNoSound), -1, &notice, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        if (old) {
+            SelectObject(hdc, old);
+        }
+    }
     auto button = [&](Part part, const wchar_t* glyph, const wchar_t* text) {
         RECT rc = PartRect(part);
         if (hot_ == part) {
@@ -690,12 +719,12 @@ void PreviewHost::PaintControls(HDC hdc) {
             FillRect(hdc, &inner, theme::Brush(pal_->hover));
         }
         HGDIOBJ old = SelectObject(hdc, iconFont_ ? iconFont_ : font_);
-        SetTextColor(hdc, pal_->text);
+        SetTextColor(hdc, part == Part::Sound && noSound ? pal_->border : pal_->text);
         DrawTextW(hdc, iconFont_ ? glyph : text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(hdc, old);
     };
     button(Part::Play, stopped_ ? L"\uE768" : L"\uE769", stopped_ ? L"\u25B6" : L"||");
-    button(Part::Sound, soundOn_ ? L"\uE767" : L"\uE74F", soundOn_ ? L"\u266A" : L"\u00D7");
+    button(Part::Sound, soundOn_ && !noSound ? L"\uE767" : L"\uE74F", soundOn_ && !noSound ? L"\u266A" : L"\u00D7");
 
     const double length = video_.Length();
     const double position = std::clamp(dragging_ ? dragged_ : video_.Position(), 0.0, std::max(length, 0.0));

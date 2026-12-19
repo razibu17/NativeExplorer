@@ -1,6 +1,6 @@
 # Native Explorer
 
-**Version 0.6**
+**Version 0.6.1**
 
 A fast, native file manager for Windows that partly replaces Windows Explorer.
 It is written in plain Win32 / C++20 with no framework and no runtime dependencies. If 7-Zip, WinRAR or Notepad++ is installed, it can use them.
@@ -46,8 +46,8 @@ Ready-to-run builds are on the repository's **Releases** page. Each release has:
 They are built by GitHub Actions from the tagged source (see [Releasing](#releasing)). To check a download in PowerShell:
 
 ```powershell
-Get-FileHash .\NativeExplorer-v0.6-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-Get-FileHash .\NativeExplorer-v0.6-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
+Get-FileHash .\NativeExplorer-v0.6.1-x64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+Get-FileHash .\NativeExplorer-v0.6.1-x64.exe -Algorithm SHA512   # compare with SHA512SUMS.txt
 ```
 
 The executable is not code-signed, so Windows SmartScreen may warn on first start. The checksums prove that the file is the one GitHub built, not who published it.
@@ -459,6 +459,7 @@ src/
   Animation.*         reads and plays animated WebP and GIF files
   VideoSource.*       opens videos and reads their images (Media Foundation)
   VideoPlayer.*       plays a video with its sound, for the previews
+  SilentVideo.*       leaves out a sound that Windows cannot decode
   RenamePlan.*        new names and conflicts of a batch rename (no window)
   RenameWindow.*      batch rename window
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
@@ -538,6 +539,7 @@ Delete the key to reset everything.
 - A permanent delete (Shift+Del) cannot be undone. That is by design.
 - An animated file whose first image is fully transparent has a black thumbnail.
 - Which videos play depends on Windows and its extensions (WebM, VP9, AV1, HEVC, MPEG-2). The "N" editions of Windows need the *Media Feature Pack*. In the Photos view, videos larger than 4K keep their still thumbnail.
+- Recent versions of Windows have no decoder for Dolby (AC-3, E-AC-3) and DTS sound: such videos, often `.mkv`, play without sound, with a note under the picture.
 - While a video plays, the folder it is in cannot be renamed or moved: select another item first.
 - The Photos view and the large preview are not available inside archives.
 - Archives cannot be modified in place, and archives that 7-Zip or WinRAR creates from its own dialog are not recorded for Ctrl+Z.

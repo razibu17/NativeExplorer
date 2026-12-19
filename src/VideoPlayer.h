@@ -20,6 +20,7 @@ public:
 
     bool Active() const { return window_ != nullptr; }  // opening, or open
     bool Ready() const { return ready_; }               // size and length known, can play
+    bool NoSound() const { return silent_; }            // Windows cannot decode the sound: plays without it
     VideoState State() const { return state_; }         // why it failed
     SIZE Size() const { return size_; }                 // natural size, upright
     void Place(const RECT& place, COLORREF background);
@@ -36,11 +37,17 @@ private:
         std::uint64_t id = 0;
         std::wstring path;  // empty: only closes the previous video
         HWND window = nullptr;
+        bool silent = false;  // leaves the sound out
     };
     struct Shared;
 
+    bool Start(bool silent);
+
     HWND parent_ = nullptr;
     HWND window_ = nullptr;
+    HINSTANCE instance_ = nullptr;
+    std::wstring path_;
+    bool silent_ = false;
     std::uint64_t id_ = 0;
     ComPtr<IMFMediaEngineEx> engine_;
     std::shared_ptr<Shared> shared_;

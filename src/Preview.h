@@ -31,6 +31,7 @@ private:
     void UpdateVideo();  // plays or pauses, and refreshes the position
     void PlaceVideo();
     RECT ControlsRect() const;
+    RECT NoticeRect() const;  // above the controls; empty if there is nothing to say
     RECT PartRect(Part part) const;
     Part PartAt(POINT pt) const;
     void PaintControls(HDC hdc);

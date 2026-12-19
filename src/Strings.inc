@@ -331,6 +331,8 @@ NE_STR(PreviewNoPlayer,
        L"Windows a besoin du « Media Feature Pack » gratuit pour lire les vidéos")
 NE_STR(PreviewNoVideo, L"Windows cannot play this file: no picture in it, unsupported format or damaged file",
        L"Windows ne peut pas lire ce fichier : pas d'image, format non pris en charge ou fichier abîmé")
+NE_STR(PreviewNoSound, L"No sound: Windows cannot play it (often Dolby or DTS)",
+       L"Pas de son : Windows ne sait pas le lire (souvent Dolby ou DTS)")
 NE_STR(PreviewOnline, L"Video available online only: open it to download it",
        L"Vidéo disponible en ligne uniquement : ouvrez-la pour la télécharger")
 NE_STR(PreviewNone, L"No preview for this file type", L"Pas d'aperçu pour ce type de fichier")

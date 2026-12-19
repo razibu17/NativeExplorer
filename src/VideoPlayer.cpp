@@ -1,5 +1,7 @@
 #include "VideoPlayer.h"
 
+#include "SilentVideo.h"
+
 #include <cmath>
 
 #include <mfapi.h>
@@ -80,6 +82,7 @@ LRESULT CALLBACK VideoProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 struct VideoPlayer::Shared {
     MediaFoundation started;
     ComPtr<IMFByteStream> stream;
+    ComPtr<IMFMediaSource> source;  // only for a video without its sound
     ComPtr<IMFMediaEngineEx> engine;
 
     SRWLOCK lock = SRWLOCK_INIT;
@@ -104,6 +107,10 @@ struct VideoPlayer::Shared {
             engine->Shutdown();
         }
         engine.Reset();
+        if (source) {
+            source->Shutdown();
+        }
+        source.Reset();
         if (stream) {
             stream->Close();  // the file is free from here on
         }
@@ -118,6 +125,10 @@ struct VideoPlayer::Shared {
         if (state != VideoState::Ok) {
             return state;
         }
+        ComPtr<IMFMediaEngineExtension> extension;
+        if (job.silent && !OpenWithoutSound(stream.Get(), job.path, &source, &extension)) {
+            return VideoState::Failed;
+        }
         ComPtr<IMFMediaEngineClassFactory> factory;
         if (FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.Put())))) {
             return VideoState::NoPlayer;
@@ -125,7 +136,8 @@ struct VideoPlayer::Shared {
         ComPtr<IMFAttributes> options;
         ComPtr<IMFMediaEngine> created;
         auto* notify = new Notify(parent, message, job.id);
-        const bool ok = SUCCEEDED(MFCreateAttributes(options.Put(), 3)) &&
+        const bool ok = SUCCEEDED(MFCreateAttributes(options.Put(), 4)) &&
+                        (!extension || SUCCEEDED(options->SetUnknown(MF_MEDIA_ENGINE_EXTENSION, extension.Get()))) &&
                         SUCCEEDED(options->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, notify)) &&
                         SUCCEEDED(options->SetUINT64(MF_MEDIA_ENGINE_PLAYBACK_HWND, reinterpret_cast<UINT64>(job.window))) &&
                         SUCCEEDED(options->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, 87)) &&  // DXGI_FORMAT_B8G8R8A8_UNORM
@@ -138,8 +150,8 @@ struct VideoPlayer::Shared {
         engine->SetMuted(TRUE);  // until the window decides
         engine->SetLoop(TRUE);
         engine->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
-        const BSTR name = SysAllocString(job.path.c_str());
-        const HRESULT hr = engine->SetSourceFromByteStream(stream.Get(), name);
+        const BSTR name = SysAllocString(extension ? L"nativeexplorer://video" : job.path.c_str());
+        const HRESULT hr = extension ? engine->SetSource(name) : engine->SetSourceFromByteStream(stream.Get(), name);
         SysFreeString(name);
         return SUCCEEDED(hr) ? VideoState::Ok : VideoState::Failed;
     }
@@ -189,15 +201,22 @@ bool VideoPlayer::Open(HWND parent, HINSTANCE instance, UINT message, const std:
         }
         shared_ = std::move(shared);
     }
+    parent_ = parent;
+    instance_ = instance;
+    path_ = path;
+    return Start(false);
+}
+
+bool VideoPlayer::Start(bool silent) {
     // A new window each time: the previous video can still be drawing in its own.
-    window_ = CreateWindowExW(0, kClass, L"", WS_CHILD, 0, 0, 16, 16, parent, nullptr, instance, nullptr);
+    window_ = CreateWindowExW(0, kClass, L"", WS_CHILD, 0, 0, 16, 16, parent_, nullptr, instance_, nullptr);
     if (!window_) {
         return false;
     }
-    parent_ = parent;
     state_ = VideoState::Ok;
+    silent_ = silent;
     queue_.RemoveIf([](const Job&) { return true; });  // the most recent is enough: it closes the previous one
-    queue_.Push({++id_, path, window_});
+    queue_.Push({++id_, path_, window_, silent});
     return true;
 }
 
@@ -220,6 +239,7 @@ void VideoPlayer::Close() {
     size_ = {};
     length_ = 0;
     wanted_ = -1;
+    silent_ = false;
 }
 
 void VideoPlayer::End() {
@@ -231,6 +251,12 @@ void VideoPlayer::End() {
 VideoPlayer::Change VideoPlayer::OnMessage(WPARAM wParam, LPARAM lParam) {
     if (!window_ || static_cast<std::uint64_t>(lParam) != id_) {
         return Change::None;  // previous video
+    }
+    if (wParam == MF_MEDIA_ENGINE_EVENT_ERROR && !ready_ && !silent_) {
+        Close();  // perhaps only the sound: tries again without it
+        if (Start(true)) {
+            return Change::None;
+        }
     }
     if (wParam >= kFailed || wParam == MF_MEDIA_ENGINE_EVENT_ERROR) {
         state_ = wParam >= kFailed ? static_cast<VideoState>(wParam - kFailed) : VideoState::Failed;

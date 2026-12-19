@@ -28,7 +28,7 @@ $programs = [ordered]@{
     RenameTest  = 'RenamePlan.cpp', 'FileOps.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     ViewTest    = 'FolderViews.cpp', 'Breadcrumb.cpp', 'PhotoLayout.cpp', 'PictureLoader.cpp', 'MenuHost.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     AnimationTest = 'Animation.cpp', 'VideoSource.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    VideoTest   = 'VideoPlayer.cpp', 'VideoSource.cpp', 'Animation.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    VideoTest   = 'VideoPlayer.cpp', 'SilentVideo.cpp', 'VideoSource.cpp', 'Animation.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
 }
 # For ViewTest: a picture taken with the camera held upright (EXIF orientation 6).
