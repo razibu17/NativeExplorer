@@ -163,7 +163,7 @@ VideoPlayer::~VideoPlayer() {
     End();
 }
 
-bool VideoPlayer::Open(HWND parent, HINSTANCE instance, UINT message, const std::wstring& path) {
+bool VideoPlayer::Open(HWND parent, HINSTANCE instance, UINT message, const std::wstring& path, bool withoutSound) {
     Close();
     static bool registered = false;
     if (!registered) {
@@ -204,7 +204,7 @@ bool VideoPlayer::Open(HWND parent, HINSTANCE instance, UINT message, const std:
     parent_ = parent;
     instance_ = instance;
     path_ = path;
-    return Start(false);
+    return Start(withoutSound);
 }
 
 bool VideoPlayer::Start(bool silent) {

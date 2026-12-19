@@ -275,9 +275,9 @@ void Pump(DWORD ms) {
 }
 
 // Opens a file and waits for the answer.
-bool Open(HWND h, const std::wstring& path) {
+bool Open(HWND h, const std::wstring& path, bool withoutSound = false) {
     g_ready = g_failed = false;
-    return g_player.Open(h, GetModuleHandleW(nullptr), kEvent, path) && PumpUntil([] { return g_ready || g_failed; }, 10000) && g_ready;
+    return g_player.Open(h, GetModuleHandleW(nullptr), kEvent, path, withoutSound) && PumpUntil([] { return g_ready || g_failed; }, 10000) && g_ready;
 }
 
 void TestPlayer(const std::wstring& base, const std::wstring& video) {
@@ -330,6 +330,15 @@ void TestPlayer(const std::wstring& base, const std::wstring& video) {
     const std::wstring heard = JoinPath(base, L"sound.mp4");
     if (MakeVideo(heard, 30, 0, 60, true)) {
         Check(L"with sound", Open(h, heard) && !g_player.NoSound());
+        // The way used when Windows cannot decode the sound, whatever this version of Windows does by itself.
+        Check(L"sound left out: opens", Open(h, heard, true) && g_player.NoSound() && g_player.Size().cx == 320);
+        Check(L"sound left out: length " + std::to_wstring(g_player.Length()), std::abs(g_player.Length() - 2) < 0.1);
+        g_player.Place({0, 0, 320, 240}, RGB(0, 0, 0));
+        g_player.Play(true);
+        Check(L"sound left out: plays", PumpUntil([] { return g_player.Position() > 0.4; }, 5000));
+        g_player.Seek(1.5, true);
+        Check(L"sound left out: changes place", PumpUntil([] { return g_player.Position() >= 1.5; }, 3000));
+        Check(L"no sound to leave out: refused", !Open(h, video, true) && g_failed);
         // The name of a sound format that does not exist: no decoder, like Dolby or DTS on many computers.
         std::string data = ReadBytes(heard);
         const size_t at = data.find("mp4a");
@@ -338,8 +347,10 @@ void TestPlayer(const std::wstring& base, const std::wstring& video) {
             data.replace(at, 4, "zzzz");
             const std::wstring unknown = JoinPath(base, L"unknown.mp4");
             WriteBytes(unknown, data);
-            Check(L"unknown sound: opens without it", Open(h, unknown) && g_player.NoSound() && g_player.Size().cx == 320 &&
-                                                          std::abs(g_player.Length() - 2) < 0.1);
+            Check(L"unknown sound: opens", Open(h, unknown) && g_player.Size().cx == 320);
+            Check(L"unknown sound: length " + std::to_wstring(g_player.Length()), std::abs(g_player.Length() - 2) < 0.1);
+            // Some versions of Windows leave out such a sound by themselves: then there is no second try.
+            wprintf(L"  note: sound left out by %s\n", g_player.NoSound() ? L"the program" : L"Windows");
             g_player.Place({0, 0, 320, 240}, RGB(0, 0, 0));
             g_player.Play(true);
             Check(L"unknown sound: plays", PumpUntil([] { return g_player.Position() > 0.4; }, 5000));

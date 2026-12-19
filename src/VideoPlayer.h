@@ -13,7 +13,8 @@ public:
     VideoPlayer();
     ~VideoPlayer();
     // The parent calls OnMessage when it receives the message.
-    bool Open(HWND parent, HINSTANCE instance, UINT message, const std::wstring& path);
+    // withoutSound: leaves it out at once, instead of only when Windows cannot decode it (for the tests).
+    bool Open(HWND parent, HINSTANCE instance, UINT message, const std::wstring& path, bool withoutSound = false);
     void Close();
     void End();  // also ends the thread
     Change OnMessage(WPARAM wParam, LPARAM lParam);
