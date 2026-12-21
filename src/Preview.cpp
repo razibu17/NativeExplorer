@@ -3,6 +3,8 @@
 #include "MediaInfo.h"
 #include "ShellOps.h"
 
+#include <cstring>
+
 namespace {
 constexpr wchar_t kPreviewClass[] = L"NativeExplorerPreview";
 constexpr UINT kPictureDone = WM_APP + 1;  // lParam: PictureResult*
@@ -481,7 +483,8 @@ bool PreviewHost::TryText(const std::wstring& path) {
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
         static_cast<unsigned char>(bytes[1]) == 0xFE) {
         // UTF-16 LE with BOM
-        text.assign(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / sizeof(wchar_t));
+        text.resize((bytes.size() - 2) / sizeof(wchar_t));  // a last odd byte is dropped
+        std::memcpy(text.data(), bytes.data() + 2, text.size() * sizeof(wchar_t));
     } else {
         size_t offset = 0;
         if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
