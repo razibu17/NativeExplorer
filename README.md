@@ -570,6 +570,8 @@ The workflow then:
 
 To (re)build the release of an existing tag: `gh workflow run release.yml -f tag=v0.3`. Re-running it replaces the files of that release.
 
+A CodeQL security analysis (`.github/workflows/codeql.yml`) builds the program on each push to `main`, on each pull request and every week. Its alerts appear in the Security tab of the repository; code under `third_party/` is left out.
+
 ---
 
 ## License

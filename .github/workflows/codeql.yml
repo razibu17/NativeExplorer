@@ -1,0 +1,91 @@
+# CodeQL security analysis of the C++ code, built the same way as the release.
+# Alerts appear in the Security tab of the repository. Code under third_party/ (bit7z,
+# 7-Zip headers) is compiled but its alerts are left out: it is checked by its own projects.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'  # every Monday, to pick up new queries
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write  # upload the results
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+
+      - name: Locate MSBuild and the C++ toolset
+        id: msbuild
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the C++ x64 tools found' }
+          $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+          # The project targets v145 (Visual Studio 2026); fall back to v143 on a VS 2022 image.
+          $toolsets = Get-ChildItem "$vs\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets" -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-ChildItem $_.FullName -Directory } | ForEach-Object Name
+          $toolset = if ($toolsets -contains 'v145') { 'v145' } elseif ($toolsets -contains 'v143') { 'v143' } else { throw "No v145/v143 toolset (found: $toolsets)" }
+          "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
+          "toolset=$toolset" >> $env:GITHUB_OUTPUT
+
+      - name: Build Release x64
+        run: |
+          & '${{ steps.msbuild.outputs.msbuild }}' NativeExplorer.sln /t:Rebuild /p:Configuration=Release /p:Platform=x64 `
+            /p:PlatformToolset=${{ steps.msbuild.outputs.toolset }} /m /nologo /v:m
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed ($LASTEXITCODE)" }
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: /language:c-cpp
+          upload: never
+          output: sarif
+
+      # Path filters do not apply to compiled languages, so third-party results are removed here.
+      - name: Leave out third-party code
+        run: |
+          foreach ($file in Get-ChildItem sarif -Filter *.sarif) {
+            $sarif = Get-Content $file.FullName -Raw | ConvertFrom-Json -Depth 100
+            foreach ($run in $sarif.runs) {
+              $before = @($run.results).Count
+              $run.results = @($run.results | Where-Object {
+                  $_.locations[0].physicalLocation.artifactLocation.uri -notmatch '^(third_party|bin|obj)/' })
+              Write-Host "$($file.Name): $before result(s), $(@($run.results).Count) kept"
+            }
+            $sarif | ConvertTo-Json -Depth 100 -Compress | Set-Content $file.FullName -Encoding utf8NoBOM
+          }
+
+      - name: Upload the results
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          sarif_file: sarif
+          category: /language:c-cpp
