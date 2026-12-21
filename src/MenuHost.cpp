@@ -385,7 +385,7 @@ int RunMenuHost(HINSTANCE instance, int argc, LPWSTR* argv) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = HostProc;
     wc.hInstance = instance;
-    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+    wc.hIcon = LoadAppIcon(instance, false);
     wc.lpszClassName = L"NativeExplorerMenuHost";
     RegisterClassW(&wc);
     g_host.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"Native Explorer", WS_POPUP, 0, 0,

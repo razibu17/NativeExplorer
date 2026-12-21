@@ -88,7 +88,7 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Free space** | Shown in the status bar for the current drive, and in the drive dropdown. |
 | **Shell integration** | The full Windows context menu ("Send to", "New", shell extensions…), in a separate process so that a faulty extension cannot freeze or close the window, drag and drop with other applications, Properties, Explorer command-line syntax (`/select,`, `/e,`, `/root,`). |
 | **Themes** | System, light or dark, including a dark menu bar, dark scroll bars and dark list headers. |
-| **Text size** | 90 to 175% of the Windows text size, applied instantly (*View → Text size*, Ctrl+Plus, Ctrl+Minus, Ctrl+0). Menus and Windows dialogs keep the Windows size. |
+| **Text size** | 90 to 175% of the Windows text size, applied instantly (**Aa** button of the toolbar, *View → Text size*, Ctrl+Plus, Ctrl+Minus, Ctrl+0). Menus and Windows dialogs keep the Windows size. |
 | **Language** | English (US) or French. Follows the Windows display language by default; *View → Language* switches it instantly, without a restart. |
 | **Help** | The **?** menu at the top right lists keyboard shortcuts, search syntax, an About box and the version number. F1 shows the shortcuts. |
 
@@ -483,6 +483,8 @@ tests/
   AnimationTest.cpp   animated WebP and GIF
   VideoTest.cpp       videos
   run-tests.ps1       builds and runs the nine suites
+tools/
+  make-icon.ps1       draws the program icon (src/app.ico) at each size Windows uses
 third_party/
   bit7z/              bit7z 4.1.0 source code (MPL-2.0)
   7zip/               interface headers of 7-Zip (LGPL)

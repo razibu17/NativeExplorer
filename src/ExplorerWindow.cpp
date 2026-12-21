@@ -722,12 +722,12 @@ bool ExplorerWindow::RegisterClassOnce(HINSTANCE instance) {
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = ExplorerWindow::WndProc;
     wc.hInstance = instance;
-    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+    wc.hIcon = LoadAppIcon(instance, false);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;  // background painted by the window (theme)
     wc.lpszMenuName = nullptr;  // loaded in Create, in the GUI language
     wc.lpszClassName = kClassName;
-    wc.hIconSm = wc.hIcon;
+    wc.hIconSm = LoadAppIcon(instance, true);
     return RegisterClassExW(&wc) != 0;
 }
 
@@ -763,6 +763,7 @@ bool ExplorerWindow::Create(HINSTANCE instance, int show, const std::wstring& st
     if (!placed) {
         ShowWindow(hwnd_, show);
     }
+    UpdateIcons();
     UpdateWindow(hwnd_);
     SetFocus(panes_[0].list);
     return true;
@@ -798,6 +799,7 @@ void ExplorerWindow::CreateChildren() {
     btnUp_ = makeButton(IDC_BTN_UP, L"", L"↑");
     btnRefresh_ = makeButton(IDC_BTN_REFRESH, L"", L"↻");
     btnView_ = makeButton(IDC_BTN_VIEW, L"", L"▦");
+    btnText_ = makeButton(IDC_BTN_TEXT, L"\uE8D2", L"Aa");
     btnDual_ = makeButton(IDC_BTN_DUAL, L"", L"◫");
     btnPreview_ = makeButton(IDC_BTN_PREVIEW, L"", L"▤");
     btnTree_ = makeButton(IDC_BTN_TREE, L"", L"☰");
@@ -952,6 +954,27 @@ void ExplorerWindow::SetTextSize(int percent) {
     UpdateMenuChecks();
 }
 
+// Big and small icons at the size of the current screen: the window class has those of the main screen.
+void ExplorerWindow::UpdateIcons() {
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    for (const bool smallIcon : {false, true}) {
+        HICON& kept = smallIcon ? smallIcon_ : bigIcon_;
+        HICON icon = LoadAppIcon(instance_, smallIcon, dpi);
+        SendMessageW(hwnd_, WM_SETICON, smallIcon ? ICON_SMALL : ICON_BIG, reinterpret_cast<LPARAM>(icon));
+        if (kept) {
+            DestroyIcon(kept);
+        }
+        kept = icon;
+    }
+}
+
+// Text of a command in the menu bar, in the GUI language.
+std::wstring ExplorerWindow::MenuBarText(UINT command) const {
+    wchar_t text[128]{};
+    GetMenuStringW(GetMenu(hwnd_), command, text, static_cast<int>(std::size(text)), MF_BYCOMMAND);
+    return text;
+}
+
 int ExplorerWindow::TextWidth(const wchar_t* text) const {
     HDC hdc = GetDC(hwnd_);
     HGDIOBJ old = SelectObject(hdc, font_);
@@ -1084,6 +1107,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         ReapplyFonts();
+        UpdateIcons();
         return 0;
     }
     case WM_SETTINGCHANGE:
@@ -1327,6 +1351,15 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_QUERYENDSESSION:
         return RunningOps() > 0 ? FALSE : TRUE;
     case WM_DESTROY:
+        for (const WPARAM which : {ICON_BIG, ICON_SMALL}) {
+            SendMessageW(hwnd_, WM_SETICON, which, 0);
+        }
+        for (HICON* icon : {&bigIcon_, &smallIcon_}) {
+            if (*icon) {
+                DestroyIcon(*icon);
+                *icon = nullptr;
+            }
+        }
         for (auto& p : panes_) {
             for (auto& t : p.tabList) {
                 CancelSearch(*t);
@@ -1616,6 +1649,23 @@ void ExplorerWindow::OnCommand(int id, int code, HWND ctrl) {
                                             {IDM_VIEW_DETAILS, S::ViewDetails}};
         for (const auto& [command, name] : views) {
             AppendMenuW(menu, MF_STRING | (ViewCommand(tab.look) == command ? MF_CHECKED : 0), command, T(name));
+        }
+        TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, r.right, r.bottom, hwnd_, nullptr);
+        DestroyMenu(menu);
+        break;
+    }
+    case IDC_BTN_TEXT: {
+        // The same commands as View > Text size, where they are easy to miss.
+        RECT r{};
+        GetWindowRect(btnText_, &r);
+        HMENU menu = CreatePopupMenu();
+        for (int i = 0; i < static_cast<int>(std::size(kTextSizes)); ++i) {
+            AppendMenuW(menu, MF_STRING | (kTextSizes[i] == textSize_ ? MF_CHECKED : 0), static_cast<UINT_PTR>(IDM_TEXT_FIRST + i),
+                        MenuBarText(static_cast<UINT>(IDM_TEXT_FIRST + i)).c_str());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        for (const UINT command : {static_cast<UINT>(IDM_TEXT_LARGER), static_cast<UINT>(IDM_TEXT_SMALLER)}) {
+            AppendMenuW(menu, MF_STRING, command, MenuBarText(command).c_str());
         }
         TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, r.right, r.bottom, hwnd_, nullptr);
         DestroyMenu(menu);
@@ -1923,7 +1973,7 @@ LRESULT ExplorerWindow::OnNotify(NMHDR* hdr) {
         return OnTreeNotify(hdr);
     }
     if (hdr->code == NM_CUSTOMDRAW) {
-        const HWND buttons[] = {btnBack_, btnFwd_,     btnUp_,   btnRefresh_,   btnView_,
+        const HWND buttons[] = {btnBack_, btnFwd_,     btnUp_,   btnRefresh_,   btnView_, btnText_,
                                 btnDual_, btnPreview_, btnTree_, chkRecursive_, chkRegex_};
         for (HWND b : buttons) {
             if (hdr->hwndFrom == b) {
@@ -2410,7 +2460,7 @@ void ExplorerWindow::Layout() {
     x += pad;
 
     int rx = rc.right - pad;
-    for (HWND b : {btnPreview_, btnDual_, btnView_, btnTree_}) {
+    for (HWND b : {btnPreview_, btnDual_, btnText_, btnView_, btnTree_}) {
         rx -= btn;
         MoveWindow(b, rx, y, btn, btn, TRUE);
         rx -= gap;
@@ -2558,7 +2608,7 @@ void ExplorerWindow::ApplyTheme() {
     preview_.SetPalette(pal_);
     quickView_.SetPalette(pal_);
     crumbs_.SetPalette(pal_);
-    for (HWND b : {btnBack_, btnFwd_, btnUp_, btnRefresh_, btnView_, btnDual_, btnPreview_, btnTree_, chkRecursive_,
+    for (HWND b : {btnBack_, btnFwd_, btnUp_, btnRefresh_, btnView_, btnText_, btnDual_, btnPreview_, btnTree_, chkRecursive_,
                    chkRegex_}) {
         theme::AllowDarkForWindow(b, dark_);
     }
@@ -2575,6 +2625,7 @@ std::vector<std::pair<HWND, S>> ExplorerWindow::ToolTips() const {
             {btnRefresh_, S::TipRefresh},
             {btnTree_, S::TipTree},
             {btnView_, S::TipView},
+            {btnText_, S::TipText},
             {btnDual_, S::TipDual},
             {btnPreview_, S::TipPreview},
             {chkRecursive_, S::TipRecursive},

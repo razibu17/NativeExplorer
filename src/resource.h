@@ -30,6 +30,7 @@
 #define IDC_BTN_DUAL            1017
 #define IDC_BTN_PREVIEW         1018
 #define IDC_BTN_TREE            1019
+#define IDC_BTN_TEXT            1025
 #define IDC_DRIVES              1020
 #define IDC_DRIVES_RIGHT        1021
 #define IDC_CRUMBS              1022

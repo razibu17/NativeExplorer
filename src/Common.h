@@ -41,6 +41,16 @@ inline int DpiScale(HWND hwnd, int value) {
     return MulDiv(value, static_cast<int>(dpi), 96);
 }
 
+// The program icon at the size Windows uses on a screen of this dpi (0: the main screen): big (Alt+Tab, taskbar)
+// or small (title bar). To be destroyed by the caller, except for window classes, which keep theirs.
+inline HICON LoadAppIcon(HINSTANCE instance, bool smallIcon, UINT dpi = 0) {
+    const int which = smallIcon ? SM_CXSMICON : SM_CXICON;
+    const int side = dpi ? GetSystemMetricsForDpi(which, dpi) : GetSystemMetrics(which);
+    // The icon holds an image drawn for each usual size; LoadImageW takes the closest one.
+    HICON icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, side, side, 0));
+    return icon ? icon : LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+}
+
 // Line height of a font, in pixels of the window's monitor.
 inline int FontLineHeight(HWND hwnd, HFONT font) {
     HDC hdc = GetDC(hwnd);

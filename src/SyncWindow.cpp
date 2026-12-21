@@ -46,7 +46,8 @@ public:
             wc.lpfnWndProc = WndProc;
             wc.hInstance = instance;
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+            wc.hIcon = LoadAppIcon(instance, false);
+            wc.hIconSm = LoadAppIcon(instance, true);
             wc.lpszClassName = kSyncClass;
             registered = RegisterClassExW(&wc) != 0;
         }

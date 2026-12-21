@@ -15,7 +15,8 @@ bool QuickView::Show(HWND owner, HINSTANCE instance, HFONT font, HFONT iconFont,
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = QuickView::WndProc;
         wc.hInstance = instance;
-        wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+        wc.hIcon = LoadAppIcon(instance, false);
+        wc.hIconSm = LoadAppIcon(instance, true);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kClass;
         registered = RegisterClassExW(&wc) != 0;

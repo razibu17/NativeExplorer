@@ -226,6 +226,8 @@ private:
     void Layout();
     void ApplyFonts();
     void ReapplyFonts();              // fonts, views and layout (DPI or text size changed)
+    void UpdateIcons();
+    std::wstring MenuBarText(UINT command) const;
     void SetTextSize(int percent);    // one of kTextSizes
     int TextScale(int v) const { return MulDiv(Scale(v), textSize_, 100); }
     int TextWidth(const wchar_t* text) const;
@@ -478,6 +480,9 @@ private:
     HWND btnDual_ = nullptr;
     HWND btnPreview_ = nullptr;
     HWND btnTree_ = nullptr;
+    HWND btnText_ = nullptr;
+    HICON bigIcon_ = nullptr;  // see UpdateIcons
+    HICON smallIcon_ = nullptr;
     ThumbnailLoader thumbs_;
     MenuHost menuHost_;
     MenuTarget menu_;
