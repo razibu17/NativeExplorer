@@ -19,6 +19,8 @@ struct PhotoItem {
     bool dimmed = false;     // hidden file
     bool target = false;     // files are being dragged over this folder
     float ratio = 0;         // width / height, 0 = not known yet
+    bool video = false;      // marked with a play sign, and its length when known
+    std::uint64_t durationMs = 0;
 };
 
 // The existing list keeps the items, the selection and the keyboard focus. The view is placed over it.
@@ -87,6 +89,7 @@ private:
     void PaintAnimation(HDC hdc, const RECT& place);
     void PaintTile(HDC hdc, int index, const RECT& cell, const PhotoItem& item, const Thumb* thumb);
     void PaintName(HDC hdc, const RECT& cell, const std::wstring& name);
+    void PaintVideoMark(HDC hdc, const RECT& picture, std::uint64_t durationMs);
     HBITMAP ScaledFor(HDC hdc, Thumb& thumb, SIZE size);
     Thumb& ThumbFor(int index, const PhotoItem& item, int height);
     void DropScaled(Thumb& thumb);

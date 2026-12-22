@@ -98,6 +98,7 @@ struct Tab {
     // Dimensions and duration, read in the background (key: MediaKey).
     std::unordered_map<std::wstring, MediaInfo> media;
     bool hasMedia = false;  // the folder contains pictures or videos
+    bool hasAudio = false;  // ... or music (Length column)
     std::uint64_t mediaGen = 0;
     std::shared_ptr<std::atomic<bool>> mediaCancel;
 
@@ -120,6 +121,15 @@ struct Tab {
 
 // What to do when the requested path is a file (and not a shortcut to a folder).
 enum class NavFileMode { Open, Select };
+
+struct NavRoute;  // ExplorerWindow.cpp
+
+// A folder of the start, checked and listed while the window is being made (StartAheadNavs).
+struct AheadNav {
+    std::wstring path;
+    NavFileMode mode = NavFileMode::Open;
+    std::shared_ptr<NavRoute> route;
+};
 
 struct Pane {
     HWND list = nullptr;
@@ -268,10 +278,14 @@ private:
                      NavFileMode fileMode = NavFileMode::Open);
     void StartNavJob(Tab& tab, std::vector<std::wstring> candidates, bool history, bool addHistory,
                      const std::wstring& selectPath, NavFileMode fileMode, const std::wstring& gone = {});
+    std::vector<std::wstring> StartupPaths(int paneIndex, int* active) const;
+    void StartAheadNavs();
+    std::shared_ptr<NavRoute> TakeAheadNav(const std::wstring& path, NavFileMode mode);
+    void DropAheadNavs();
     void LeaveMissingFolder(Tab& tab);
     void OnNavResolved(LPARAM lParam);
     void CommitNavigation(int paneIndex, Tab& tab, const std::wstring& full, const std::wstring& archive, bool addHistory,
-                          const std::wstring& selectPath);
+                          const std::wstring& selectPath, std::uint64_t listingGen = 0);
     void NavigationFailed(int paneIndex, Tab& tab, const std::wstring& path, DWORD error);
     void GoBack();
     void GoForward();
@@ -279,6 +293,7 @@ private:
     void Refresh(int paneIndex, Tab& tab);
     void RefreshAll();
     void BeginEnum(int paneIndex, Tab& tab, const std::wstring& password = {});
+    void AwaitListing(int paneIndex, Tab& tab, std::uint64_t gen);
     void OnEnumDone(LPARAM lParam);
     void UpdateChrome();
     void UpdateAddress();
@@ -355,6 +370,7 @@ private:
     int IconFor(int paneIndex, int systemIndex);
     int SystemIcon(const FileItem& item);  // its own icon once it is loaded, the one of its type before
     void OnIconDone(LPARAM lParam);
+    void RequestTreeIcon(HTREEITEM item, const std::wstring& path);
     void RedrawImagesSoon();
     void OnThumbDone(LPARAM lParam);
 
@@ -524,6 +540,8 @@ private:
     std::vector<std::wstring> savedTabs_[2];
     int savedActive_[2] = {0, 0};
     std::wstring startPath_;
+    std::vector<AheadNav> ahead_;  // see StartAheadNavs
+    bool addressCompletes_ = false;  // SHAutoComplete set up on the address box (ShowAddressBox)
 
     // State
     std::uint64_t nextTabId_ = 1;
@@ -553,6 +571,7 @@ private:
     std::uint64_t nextNavGen_ = 1;
     std::uint64_t nextTreeNodeId_ = 1;
     std::unordered_map<std::uint64_t, HTREEITEM> treeItems_;  // node id -> item (asynchronous answers)
+    std::unordered_map<std::wstring, std::uint64_t> treeIcons_;  // icon request key -> tree node id
     std::wstring treeSyncTarget_;  // folder to select in the tree as soon as its parents are loaded
 
     // Background file operations

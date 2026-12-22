@@ -31,6 +31,11 @@ void ExplorerWindow::UpdateAddress() {
 }
 
 void ExplorerWindow::ShowAddressBox(bool show) {
+    if (show && !addressCompletes_) {
+        // Set up the first time the box is used: it costs some 30 ms, better spent after the start.
+        SHAutoComplete(address_, SHACF_FILESYS_DIRS | SHACF_AUTOSUGGEST_FORCE_ON | SHACF_AUTOAPPEND_FORCE_OFF);
+        addressCompletes_ = true;
+    }
     ShowWindow(address_, show ? SW_SHOW : SW_HIDE);
     ShowWindow(crumbs_.Hwnd(), show ? SW_HIDE : SW_SHOW);
     if (show) {

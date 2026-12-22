@@ -242,6 +242,42 @@ void TestMedia(const std::wstring& base) {
     CHECK(info.width == 7 && info.height == 3 && info.durationMs == 0, L"dimensions read from a real file");
     WriteBytes(JoinPath(base, L"broken.mp4"), "not a video");
     CHECK(ReadMediaInfo(JoinPath(base, L"broken.mp4")).width == 0, L"damaged file: unknown");
+    CHECK(IsAudioFile(L"song.MP3") && IsAudioFile(L"b.flac") && IsAudioFile(L"c.opus") && !IsAudioFile(L"d.mp4") &&
+              !IsAudioFile(L"mp3") && !IsMediaFile(L"song.mp3"),
+          L"music formats, not pictures");
+    CHECK(HasMediaInfo(L"a.mp3") && HasMediaInfo(L"b.jpg") && HasMediaInfo(L"c.mkv") && !HasMediaInfo(L"d.txt"),
+          L"files whose details are read");
+    // 2.5 s of silence, PCM 8 kHz mono 8 bits: Windows reads the length of any WAV file.
+    const std::uint32_t samples = 20000;
+    std::string wav = "RIFF....WAVEfmt ";
+    const auto put32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            wav += static_cast<char>((v >> (8 * i)) & 0xFF);
+        }
+    };
+    const auto put16 = [&](std::uint16_t v) {
+        wav += static_cast<char>(v & 0xFF);
+        wav += static_cast<char>(v >> 8);
+    };
+    put32(16);
+    put16(1);     // PCM
+    put16(1);     // mono
+    put32(8000);  // samples per second
+    put32(8000);  // bytes per second
+    put16(1);     // bytes per sample
+    put16(8);     // bits per sample
+    wav += "data";
+    put32(samples);
+    wav.append(samples, static_cast<char>(0x80));
+    const std::uint32_t riff = static_cast<std::uint32_t>(wav.size() - 8);
+    for (int i = 0; i < 4; ++i) {
+        wav[4 + i] = static_cast<char>((riff >> (8 * i)) & 0xFF);
+    }
+    const std::wstring song = JoinPath(base, L"chanson é.wav");
+    WriteBytes(song, wav);
+    const MediaInfo sound = ReadMediaInfo(song);
+    CHECK(sound.durationMs >= 2400 && sound.durationMs <= 2600 && sound.width == 0, L"length of a real music file");
+    CHECK(FormatDuration(sound) == L"0:03" || FormatDuration(sound) == L"0:02", L"music length as shown");
 }
 
 // Runs the command with "input" typed in its console and returns what it printed.

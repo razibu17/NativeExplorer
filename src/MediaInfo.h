@@ -2,7 +2,7 @@
 
 #include "Common.h"
 
-// Size and length of a picture or video. 0 = unknown.
+// Size and length of a picture, video or music file. 0 = unknown.
 struct MediaInfo {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -14,6 +14,10 @@ bool IsMediaFile(const std::wstring& name);
 // The usual formats among them: also read when the file comes from the Internet.
 bool IsCommonMediaFile(const std::wstring& name);
 bool IsVideoFile(const std::wstring& name);
+// Music formats: only their length is shown (they are not pictures for the Photos view).
+bool IsAudioFile(const std::wstring& name);
+// Pictures, videos and music: the files ReadMediaInfo reads.
+bool HasMediaInfo(const std::wstring& name);
 
 // Reads the values through the Windows property system. Can be slow: call it from a worker thread with COM.
 MediaInfo ReadMediaInfo(const std::wstring& path);

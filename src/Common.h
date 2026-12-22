@@ -288,7 +288,7 @@ struct FileItem {
     std::wstring location;
     // Folder size computed on demand: 0 unknown, 1 computing, 2 known, 3 partial (access denied).
     int dirSizeState = 0;
-    // Pictures and videos, read on demand (see MediaInfo.h). 0 = unknown.
+    // Pictures, videos and music, read on demand (see MediaInfo.h). 0 = unknown.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint64_t durationMs = 0;

@@ -249,6 +249,8 @@ PhotoItem ExplorerWindow::PhotoAt(int pane, int index) {
     item.key = MediaKey(f);
     item.isDir = f.isDir;
     item.media = !f.isDir && IsMediaFile(f.name);
+    item.video = item.media && IsVideoFile(f.name);
+    item.durationMs = f.durationMs;
     item.thumbnail = item.media || (f.isDir && OnFixedDrive(f.path));
     item.cloud = (f.attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
                                   FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;

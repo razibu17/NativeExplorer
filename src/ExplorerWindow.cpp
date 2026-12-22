@@ -9,6 +9,7 @@
 #include <dbt.h>
 
 #include <cwctype>
+#include <mutex>
 #include <unordered_set>
 
 namespace {
@@ -41,6 +42,7 @@ constexpr UINT_PTR kTimerDriveNav = 6;
 constexpr UINT_PTR kTimerFlash = 7;
 constexpr UINT_PTR kTimerDevice = 8;
 constexpr UINT_PTR kTimerPrepareMenu = 10;  // 9: kTimerMenu
+constexpr UINT_PTR kTimerWatches = 11;
 
 constexpr int kTextSizes[] = {90, 100, 115, 130, 150, 175};  // same order as IDM_TEXT_90…175
 constexpr ULONGLONG kTypingPause = 1000;  // ms: later, the next letter starts another name
@@ -201,29 +203,20 @@ struct SearchDone {
 
 std::wstring Lower(std::wstring s);
 
-unsigned __stdcall EnumThread(void* p) {
-    std::unique_ptr<EnumJob> job(static_cast<EnumJob*>(p));
-    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    auto result = std::make_unique<EnumResult>();
-    result->tabId = job->tabId;
-    result->gen = job->gen;
-    result->path = job->path;
-    if (job->archive.empty()) {
-        result->items = EnumerateDirectory(job->path, job->showHidden, &result->error);
-    } else {
-        EnumArchive(*job, result.get());
-    }
+// Completes a listing on its thread: sort keys, free space, types and icons. The list is sent with
+// send(); if describing the types takes long, it is sent first without the missing ones, then again.
+void FinishListing(std::unique_ptr<EnumResult> result, bool onDisk,
+                   const std::function<void(std::unique_ptr<EnumResult>)>& send) {
     FillSortKeys(result->items);  // here rather than on the UI thread
     ULARGE_INTEGER freeToCaller{}, total{};
-    if (result->error == ERROR_SUCCESS && job->archive.empty() &&
-        GetDiskFreeSpaceExW(job->path.c_str(), &freeToCaller, &total, nullptr)) {
+    if (result->error == ERROR_SUCCESS && onDisk &&
+        GetDiskFreeSpaceExW(result->path.c_str(), &freeToCaller, &total, nullptr)) {
         result->hasSpace = true;
         result->freeBytes = freeToCaller.QuadPart;
         result->diskBytes = total.QuadPart;
     }
     // The first time an extension is met, Windows can take several milliseconds to describe it. If there are
     // many, or if that lasts, the list is shown without the missing types, then sent again.
-    const bool onDisk = job->archive.empty();
     std::vector<size_t> missing;
     std::unordered_set<std::wstring> extensions;
     for (size_t i = 0; i < result->items.size(); ++i) {
@@ -236,17 +229,32 @@ unsigned __stdcall EnumThread(void* p) {
     const ULONGLONG start = GetTickCount64();
     for (const size_t i : missing) {
         if (!partialSent && (extensions.size() > 10 || GetTickCount64() - start > 20)) {
-            auto partial = std::make_unique<EnumResult>(*result);
-            if (PostMessageW(job->hwnd, WM_ENUM_DONE, 0, reinterpret_cast<LPARAM>(partial.get()))) {
-                partial.release();
-            }
+            send(std::make_unique<EnumResult>(*result));
             partialSent = true;
         }
         FillShellInfo(result->items[i], onDisk);
     }
-    if (PostMessageW(job->hwnd, WM_ENUM_DONE, 0, reinterpret_cast<LPARAM>(result.get()))) {
-        result.release();
+    send(std::move(result));
+}
+
+unsigned __stdcall EnumThread(void* p) {
+    std::unique_ptr<EnumJob> job(static_cast<EnumJob*>(p));
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    auto result = std::make_unique<EnumResult>();
+    result->tabId = job->tabId;
+    result->gen = job->gen;
+    result->path = job->path;
+    if (job->archive.empty()) {
+        result->items = EnumerateDirectory(job->path, job->showHidden, &result->error);
+    } else {
+        EnumArchive(*job, result.get());
     }
+    const HWND hwnd = job->hwnd;
+    FinishListing(std::move(result), job->archive.empty(), [hwnd](std::unique_ptr<EnumResult> r) {
+        if (PostMessageW(hwnd, WM_ENUM_DONE, 0, reinterpret_cast<LPARAM>(r.get()))) {
+            r.release();
+        }
+    });
     if (SUCCEEDED(co)) {
         CoUninitialize();
     }
@@ -378,7 +386,7 @@ void ApplyMediaInfo(const std::unordered_map<std::wstring, MediaInfo>& media, st
         return;
     }
     for (auto& it : items) {
-        if (it.isDir || !IsMediaFile(it.name)) {
+        if (it.isDir || !HasMediaInfo(it.name)) {
             continue;
         }
         const auto found = media.find(MediaKey(it));
@@ -501,10 +509,28 @@ bool IsGoneError(DWORD error) {
 
 enum class NavOutcome { Folder, OpenFile, NotFound };
 
-struct NavJob {
+}  // namespace
+
+// Where a navigation job sends its answer (WM_NAV_RESOLVED) and the listing that may follow
+// (WM_ENUM_DONE). A job started before its tab exists (a folder of the start, listed while the
+// window is being made) keeps them until a tab takes it over (ClaimRoute), or drops them.
+struct NavRoute {
+    std::mutex lock;
+    bool claimed = false;
+    bool dropped = false;
     HWND hwnd = nullptr;
     std::uint64_t tabId = 0;
     std::uint64_t navGen = 0;
+    std::uint64_t enumGen = 0;
+    std::vector<std::pair<UINT, void*>> held;  // results kept until the route is claimed
+    ~NavRoute();
+};
+
+namespace {
+
+struct NavJob {
+    std::shared_ptr<NavRoute> route;  // where the results go
+    bool showHidden = false;          // for the listing that may follow the answer
     std::vector<std::wstring> candidates;  // one path, or the history entries to try in order
     bool history = false;
     NavFileMode fileMode = NavFileMode::Open;
@@ -521,7 +547,59 @@ struct NavResult {
     std::wstring select;  // item to select (file passed in Select mode)
     size_t candidate = 0; // index of the chosen candidate
     DWORD error = 0;
+    bool listing = false;     // the same job lists the folder: its list follows, with enumGen
+    bool showHidden = false;  // ... and these settings
+    std::uint64_t enumGen = 0;
 };
+
+void FreeRouted(UINT message, void* result) {
+    if (message == WM_NAV_RESOLVED) {
+        delete static_cast<NavResult*>(result);
+    } else {
+        delete static_cast<EnumResult*>(result);
+    }
+}
+
+// Gives the result the ids of the tab that took the route over, and posts it. Lock held.
+void PostRouted(const NavRoute& route, UINT message, void* result) {
+    if (message == WM_NAV_RESOLVED) {
+        auto* r = static_cast<NavResult*>(result);
+        r->tabId = route.tabId;
+        r->navGen = route.navGen;
+        r->enumGen = route.enumGen;
+    } else {
+        auto* r = static_cast<EnumResult*>(result);
+        r->tabId = route.tabId;
+        r->gen = route.enumGen;
+    }
+    if (!PostMessageW(route.hwnd, message, 0, reinterpret_cast<LPARAM>(result))) {
+        FreeRouted(message, result);
+    }
+}
+
+template <typename Result>
+void SendRouted(NavRoute& route, UINT message, std::unique_ptr<Result> result) {
+    std::lock_guard<std::mutex> guard(route.lock);
+    if (route.dropped) {
+        return;
+    }
+    if (route.claimed) {
+        PostRouted(route, message, result.release());
+    } else {
+        route.held.emplace_back(message, result.release());
+    }
+}
+
+// Lists on this thread only folders on this PC's fixed disks: on a share or a removable drive,
+// the answer must not wait for the listing.
+bool ListsWithAnswer(const std::wstring& path) {
+    if (path.size() < 3 || path[1] != L':') {
+        return false;
+    }
+    const wchar_t root[] = {path[0], L':', L'\\', L'\0'};
+    const UINT type = GetDriveTypeW(root);
+    return type == DRIVE_FIXED || type == DRIVE_RAMDISK;
+}
 
 // Location in an archive (C:\\dir\\a.zip or C:\\dir\\a.zip\\sub). False: to be handled as an ordinary path.
 bool ResolveArchive(const std::wstring& full, bool newTab, NavResult* r) {
@@ -597,8 +675,6 @@ unsigned __stdcall NavThread(void* p) {
     std::unique_ptr<NavJob> job(static_cast<NavJob*>(p));
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     auto r = std::make_unique<NavResult>();
-    r->tabId = job->tabId;
-    r->navGen = job->navGen;
     if (job->history) {
         // Back / Forward: first folder in the history that still exists.
         for (size_t i = 0; i < job->candidates.size(); ++i) {
@@ -636,8 +712,20 @@ unsigned __stdcall NavThread(void* p) {
     } else if (!job->candidates.empty()) {
         ResolveOne(job->candidates[0], job->fileMode, job->newTab, r.get());
     }
-    if (PostMessageW(job->hwnd, WM_NAV_RESOLVED, 0, reinterpret_cast<LPARAM>(r.get()))) {
-        r.release();
+    // A folder on a local disk is listed right away by this thread: its list follows the answer
+    // without waiting for the UI thread to start another job.
+    r->listing = r->outcome == NavOutcome::Folder && r->archive.empty() && ListsWithAnswer(r->path);
+    r->showHidden = job->showHidden;
+    const bool listing = r->listing;
+    const std::wstring path = r->path;
+    SendRouted(*job->route, WM_NAV_RESOLVED, std::move(r));
+    if (listing) {
+        auto list = std::make_unique<EnumResult>();
+        list->path = path;
+        list->items = EnumerateDirectory(path, job->showHidden, &list->error);
+        NavRoute& route = *job->route;
+        FinishListing(std::move(list), true,
+                      [&route](std::unique_ptr<EnumResult> e) { SendRouted(route, WM_ENUM_DONE, std::move(e)); });
     }
     if (SUCCEEDED(co)) {
         CoUninitialize();
@@ -681,6 +769,36 @@ unsigned __stdcall TreeThread(void* p) {
 }
 
 }  // namespace
+
+NavRoute::~NavRoute() {
+    for (const auto& [message, result] : held) {
+        FreeRouted(message, result);
+    }
+}
+
+// The tab that takes the route over gets the results kept so far, then the next ones.
+void ClaimRoute(NavRoute& route, HWND hwnd, std::uint64_t tabId, std::uint64_t navGen, std::uint64_t enumGen) {
+    std::lock_guard<std::mutex> guard(route.lock);
+    route.hwnd = hwnd;
+    route.tabId = tabId;
+    route.navGen = navGen;
+    route.enumGen = enumGen;
+    route.claimed = true;
+    for (const auto& [message, result] : route.held) {
+        PostRouted(route, message, result);
+    }
+    route.held.clear();
+}
+
+// Nobody took the route: what it kept and what comes later is thrown away.
+void DropRoute(NavRoute& route) {
+    std::lock_guard<std::mutex> guard(route.lock);
+    route.dropped = true;
+    for (const auto& [message, result] : route.held) {
+        FreeRouted(message, result);
+    }
+    route.held.clear();
+}
 
 std::vector<std::wstring> RegReadMulti(HKEY key, const wchar_t* name, size_t maxCount) {
     std::vector<std::wstring> out;
@@ -735,6 +853,7 @@ bool ExplorerWindow::Create(HINSTANCE instance, int show, const std::wstring& st
     instance_ = instance;
     startPath_ = startPath;
     LoadSettings();
+    StartAheadNavs();  // the folders of the start are read while the window is being made
     const Lang lang = ResolveLang(langSetting_);
     SetLanguage(lang);  // before WM_CREATE: the controls are created with their texts
     HMENU menu = LoadMenuW(instance, MAKEINTRESOURCEW(lang == Lang::Fr ? IDR_MAINMENU_FR : IDR_MAINMENU));
@@ -818,7 +937,6 @@ void ExplorerWindow::CreateChildren() {
                               0, 0, hwnd_, reinterpret_cast<HMENU>(IDC_SEARCH), instance_, nullptr);
     UpdateSearchCue();
     SendMessageW(search_, EM_LIMITTEXT, 200, 0);
-    SHAutoComplete(address_, SHACF_FILESYS_DIRS | SHACF_AUTOSUGGEST_FORCE_ON | SHACF_AUTOAPPEND_FORCE_OFF);
     SetWindowSubclass(address_, EditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(search_, EditSubclassProc, 2, reinterpret_cast<DWORD_PTR>(this));
 
@@ -1025,22 +1143,9 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         // are checked in the background: a tab whose folder has disappeared (or an unreachable
         // network share) is removed when the answer arrives, without blocking the window.
         for (int i = 0; i < 2; ++i) {
-            std::vector<std::wstring> paths;
             const bool fromCommandLine = i == 0 && !startPath_.empty();
-            if (fromCommandLine) {
-                paths.push_back(startPath_);  // a file: open its folder and select it
-                savedActive_[0] = 0;
-            } else {
-                for (const auto& s : savedTabs_[i]) {
-                    if (!s.empty()) {
-                        paths.push_back(s);
-                    }
-                }
-            }
-            if (paths.empty()) {
-                paths.push_back(KnownFolder(FOLDERID_Profile));
-            }
-            const int active = std::clamp(savedActive_[i], 0, static_cast<int>(paths.size()) - 1);
+            int active = 0;
+            const std::vector<std::wstring> paths = StartupPaths(i, &active);
             for (size_t t = 0; t < paths.size(); ++t) {
                 auto tab = std::make_unique<Tab>();
                 tab->id = nextTabId_++;
@@ -1054,6 +1159,7 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             ShowTab(i);
         }
+        DropAheadNavs();  // folders of the start that no tab asked for after all
         activePane_ = 0;
         panes_[0].tabs.SetPaneActive(true);
         if (previewVisible_) {
@@ -2375,6 +2481,10 @@ void ExplorerWindow::OnTimer(UINT_PTR id) {
         KillTimer(hwnd_, kTimerPrepareMenu);
         menuHost_.Prepare(hwnd_);
         break;
+    case kTimerWatches:
+        KillTimer(hwnd_, kTimerWatches);
+        UpdateWatches();
+        break;
     case kTimerMenu:
         KillTimer(hwnd_, kTimerMenu);
         if (menuHost_.Waiting()) {
@@ -3101,12 +3211,22 @@ void ExplorerWindow::Navigate(int paneIndex, const std::wstring& path, bool addH
 
 // Starts checking the path on a thread: the window only changes when the answer arrives
 // (OnNavResolved), if no newer navigation was requested in the meantime.
+namespace {
+
+// A path as typed or pasted, without the spaces around it and the quotes it was pasted with.
+std::wstring CleanTypedPath(const std::wstring& raw) {
+    std::wstring full = Trim(raw);
+    if (full.size() >= 2 && full.front() == L'"' && full.back() == L'"') {
+        full = full.substr(1, full.size() - 2);
+    }
+    return full;
+}
+
+}  // namespace
+
 void ExplorerWindow::NavigateTab(Tab& t, const std::wstring& rawPath, bool addHistory, const std::wstring& selectPath,
                                  NavFileMode fileMode) {
-    std::wstring full = Trim(rawPath);
-    if (full.size() >= 2 && full.front() == L'"' && full.back() == L'"') {
-        full = full.substr(1, full.size() - 2);  // path pasted between quotes
-    }
+    const std::wstring full = CleanTypedPath(rawPath);
     if (full.empty()) {
         if (&t == &ActiveTab()) {
             UpdateAddress();
@@ -3128,26 +3248,103 @@ void ExplorerWindow::StartNavJob(Tab& t, std::vector<std::wstring> candidates, b
     t.navSelect = selectPath;
     t.navGone = gone;
     t.navHistoryIndices.clear();
-    auto* job = new NavJob();
-    job->hwnd = hwnd_;
-    job->tabId = t.id;
-    job->navGen = t.navGen;
-    job->candidates = std::move(candidates);
-    job->history = history;
-    job->fileMode = fileMode;
-    job->gone = !gone.empty();
-    job->newTab = t.path.empty();
-    if (!StartThread(NavThread, job)) {
-        delete job;
-        t.navPending = false;
-        MessageBeep(MB_ICONWARNING);
-        return;
+    const std::uint64_t enumGen = nextGen_++;  // for the listing that may come with the answer
+    std::shared_ptr<NavRoute> route;
+    if (!history && gone.empty() && candidates.size() == 1) {
+        route = TakeAheadNav(candidates.front(), fileMode);
+    }
+    if (route) {
+        ClaimRoute(*route, hwnd_, t.id, t.navGen, enumGen);  // already under way since the start
+    } else {
+        route = std::make_shared<NavRoute>();
+        ClaimRoute(*route, hwnd_, t.id, t.navGen, enumGen);
+        auto* job = new NavJob();
+        job->route = std::move(route);
+        job->showHidden = showHidden_;
+        job->candidates = std::move(candidates);
+        job->history = history;
+        job->fileMode = fileMode;
+        job->gone = !gone.empty();
+        job->newTab = t.path.empty();
+        if (!StartThread(NavThread, job)) {
+            delete job;
+            t.navPending = false;
+            MessageBeep(MB_ICONWARNING);
+            return;
+        }
     }
     int paneIndex = 0;
     Tab* found = nullptr;
     if (FindTab(t.id, &paneIndex, &found) && paneIndex == activePane_ && IsDisplayed(paneIndex, t)) {
         UpdateStatus();  // "Opening …" until the path is checked
     }
+}
+
+// Folders the tabs of a pane open at a start: the command-line path (pane 0), otherwise those of
+// the last session, otherwise the home folder. *active: the tab shown.
+std::vector<std::wstring> ExplorerWindow::StartupPaths(int paneIndex, int* active) const {
+    std::vector<std::wstring> paths;
+    if (paneIndex == 0 && !startPath_.empty()) {
+        paths.push_back(startPath_);  // a file: open its folder and select it
+        *active = 0;
+        return paths;
+    }
+    for (const auto& s : savedTabs_[paneIndex]) {
+        if (!s.empty()) {
+            paths.push_back(s);
+        }
+    }
+    if (paths.empty()) {
+        paths.push_back(KnownFolder(FOLDERID_Profile));
+    }
+    *active = std::clamp(savedActive_[paneIndex], 0, static_cast<int>(paths.size()) - 1);
+    return paths;
+}
+
+// The folder each pane shows at a start is checked and listed at once, while the window and its
+// controls are being made: its list is there when the window first shows. The tab that opens it
+// takes the job over (StartNavJob); the others' tabs are opened as usual.
+void ExplorerWindow::StartAheadNavs() {
+    for (int i = 0; i < 2; ++i) {
+        int active = 0;
+        const std::vector<std::wstring> paths = StartupPaths(i, &active);
+        AheadNav ahead;
+        ahead.path = CleanTypedPath(paths[static_cast<size_t>(active)]);
+        if (ahead.path.empty()) {
+            continue;
+        }
+        ahead.mode = i == 0 && !startPath_.empty() ? NavFileMode::Select : NavFileMode::Open;
+        ahead.route = std::make_shared<NavRoute>();
+        auto* job = new NavJob();
+        job->route = ahead.route;
+        job->showHidden = showHidden_;
+        job->candidates.push_back(ahead.path);
+        job->fileMode = ahead.mode;
+        job->newTab = true;
+        if (!StartThread(NavThread, job)) {
+            delete job;
+            continue;
+        }
+        ahead_.push_back(std::move(ahead));
+    }
+}
+
+std::shared_ptr<NavRoute> ExplorerWindow::TakeAheadNav(const std::wstring& path, NavFileMode mode) {
+    for (auto it = ahead_.begin(); it != ahead_.end(); ++it) {
+        if (it->mode == mode && it->path == path) {
+            std::shared_ptr<NavRoute> route = std::move(it->route);
+            ahead_.erase(it);
+            return route;
+        }
+    }
+    return nullptr;
+}
+
+void ExplorerWindow::DropAheadNavs() {
+    for (auto& a : ahead_) {
+        DropRoute(*a.route);
+    }
+    ahead_.clear();
 }
 
 // The displayed folder no longer exists (deleted, drive removed): opens its nearest existing parent.
@@ -3208,12 +3405,16 @@ void ExplorerWindow::OnNavResolved(LPARAM lParam) {
                 select = t->path;  // back to the parent: select the folder we came from
             }
         }
-        CommitNavigation(paneIndex, *t, r->path, r->archive, t->navAddHistory, select);
+        // The job lists the folder itself, unless the settings changed since it started.
+        const std::uint64_t listingGen = r->listing && r->showHidden == showHidden_ ? r->enumGen : 0;
+        CommitNavigation(paneIndex, *t, r->path, r->archive, t->navAddHistory, select, listingGen);
         if (FindTab(tabId, &paneIndex, &t) && paneIndex == activePane_ && t == &panes_[paneIndex].Cur()) {
             UpdateChrome();
             SyncTreeToPath(t->path);
         }
-        UpdateWatches();
+        // Registering the folders with the shell takes tens of milliseconds: after the list is drawn
+        // (a timer comes after the painting), once for several tabs opened together.
+        SetTimer(hwnd_, kTimerWatches, 10, nullptr);
         return;
     }
     case NavOutcome::OpenFile:
@@ -3274,7 +3475,7 @@ void ExplorerWindow::NavigationFailed(int paneIndex, Tab& t, const std::wstring&
 }
 
 void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring& resolved, const std::wstring& archive,
-                                      bool addHistory, const std::wstring& selectPath) {
+                                      bool addHistory, const std::wstring& selectPath, std::uint64_t listingGen) {
     const std::wstring full = resolved;
 
     CancelSearch(t);
@@ -3336,7 +3537,11 @@ void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring&
         UpdatePhotos(paneIndex);
         panes_[paneIndex].photos.Reset();
     }
-    BeginEnum(paneIndex, t);
+    if (listingGen != 0) {
+        AwaitListing(paneIndex, t, listingGen);
+    } else {
+        BeginEnum(paneIndex, t);
+    }
     UpdateTabStrip(paneIndex);
 }
 
@@ -3413,6 +3618,19 @@ void ExplorerWindow::RefreshAll() {
     }
 }
 
+// The listing comes from the job that checked the path (NavThread): the tab waits for it.
+void ExplorerWindow::AwaitListing(int paneIndex, Tab& tab, std::uint64_t gen) {
+    if (tab.listing) {
+        tab.listing->cancel = true;  // its result would be ignored
+        tab.listing.reset();
+    }
+    tab.gen = gen;
+    tab.loading = true;
+    if (paneIndex == activePane_ && IsDisplayed(paneIndex, tab)) {
+        UpdateStatus();
+    }
+}
+
 void ExplorerWindow::BeginEnum(int paneIndex, Tab& tab, const std::wstring& password) {
     if (tab.listing) {
         tab.listing->cancel = true;  // its result would be ignored
@@ -3480,6 +3698,8 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     ApplyMediaInfo(t->media, t->allItems);
     t->hasMedia = std::any_of(t->allItems.begin(), t->allItems.end(),
                               [](const FileItem& f) { return !f.isDir && IsMediaFile(f.name); });
+    t->hasAudio = std::any_of(t->allItems.begin(), t->allItems.end(),
+                              [](const FileItem& f) { return !f.isDir && IsAudioFile(f.name); });
     if (displayed) {
         EnsureColumns(paneIndex);
         UpdateSortHeader(paneIndex);
@@ -3669,7 +3889,9 @@ bool ExplorerWindow::ShowsColumn(const Tab& tab, int column) const {
     case kColDimensions:
     case kColDuration: {
         const ColumnShow show = column == kColDimensions ? tab.look.dimensions : tab.look.duration;
-        return tab.archive.empty() && (show == ColumnShow::Always || (show == ColumnShow::Auto && tab.hasMedia));
+        // Music has a length but no size: a folder of songs gets the Length column only.
+        const bool found = tab.hasMedia || (column == kColDuration && tab.hasAudio);
+        return tab.archive.empty() && (show == ColumnShow::Always || (show == ColumnShow::Auto && found));
     }
     case kColCreated:
         return tab.archive.empty() && tab.look.created;
@@ -3776,7 +3998,8 @@ void ExplorerWindow::StartMediaInfo(int paneIndex, Tab& tab) {
     for (const auto& it : tab.allItems) {
         // Online-only files (OneDrive…) would be downloaded.
         constexpr DWORD kOnline = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
-        if (it.isDir || (it.attributes & kOnline) || !IsMediaFile(it.name)) {
+        if (it.isDir || (it.attributes & kOnline) || !HasMediaInfo(it.name) ||
+            (tab.look.view == ViewMode::Photos && IsAudioFile(it.name))) {  // Photos: only the shapes count
             continue;
         }
         std::wstring key = MediaKey(it);
@@ -4266,9 +4489,33 @@ int ExplorerWindow::SystemIcon(const FileItem& item) {
     return item.iconIndex;
 }
 
+// The real icon of a tree item, read by the icon threads (OnIconDone).
+void ExplorerWindow::RequestTreeIcon(HTREEITEM item, const std::wstring& path) {
+    const TreeNode* node = NodeOf(tree_, item);
+    if (!node) {
+        return;
+    }
+    std::wstring key = L"tree|" + std::to_wstring(node->id);
+    treeIcons_[key] = node->id;
+    icons_.Request({path, std::move(key)});
+}
+
 void ExplorerWindow::OnIconDone(LPARAM lParam) {
     const std::unique_ptr<IconResult> r(reinterpret_cast<IconResult*>(lParam));
     if (!r) {
+        return;
+    }
+    if (const auto tree = treeIcons_.find(r->key); tree != treeIcons_.end()) {
+        const auto item = treeItems_.find(tree->second);
+        treeIcons_.erase(tree);
+        if (item != treeItems_.end() && r->icon >= 0) {  // the item may be gone; dropped: keeps the folder icon
+            TVITEMW tv{};
+            tv.mask = TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_HANDLE;
+            tv.hItem = item->second;
+            tv.iImage = r->icon;
+            tv.iSelectedImage = r->icon;
+            TreeView_SetItem(tree_, &tv);
+        }
         return;
     }
     const auto found = fileIcons_.find(r->key);
@@ -4498,6 +4745,8 @@ void ExplorerWindow::OnSearchDone(LPARAM lParam) {
     t->searchFound = t->allItems.size();
     t->hasMedia = std::any_of(t->allItems.begin(), t->allItems.end(),
                               [](const FileItem& f) { return !f.isDir && IsMediaFile(f.name); });
+    t->hasAudio = std::any_of(t->allItems.begin(), t->allItems.end(),
+                              [](const FileItem& f) { return !f.isDir && IsAudioFile(f.name); });
     if (IsDisplayed(paneIndex, *t)) {
         EnsureColumns(paneIndex);
         UpdateSortHeader(paneIndex);
@@ -4566,9 +4815,15 @@ void ExplorerWindow::InitTree() {
     if (SUCCEEDED(SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_SYSICONINDEX | SHGSI_SMALLICON, &sii))) {
         pcIcon = sii.iSysImageIndex;
     }
+    // Folder icons for now: the real ones are read in the background (a redirected folder on a
+    // share can take long to answer).
     const std::wstring profile = KnownFolder(FOLDERID_Profile);
-    const int favIcon = profile.empty() ? pcIcon : GetRealIconIndex(profile);
-    HTREEITEM fav = AddTreeItem(TVI_ROOT, T(S::TreeFavorites), L"", true, kTreeFavorites, favIcon);
+    const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
+    HTREEITEM fav =
+        AddTreeItem(TVI_ROOT, T(S::TreeFavorites), L"", true, kTreeFavorites, profile.empty() ? pcIcon : folderIcon);
+    if (!profile.empty()) {
+        RequestTreeIcon(fav, profile);
+    }
     HTREEITEM pc = AddTreeItem(TVI_ROOT, T(S::TreeThisPC), L"", true, kTreeThisPC, pcIcon);
     TreeView_Expand(tree_, fav, TVE_EXPAND);
     ReloadFavorites();
@@ -4611,7 +4866,7 @@ void ExplorerWindow::PopulateTreeChildren(HTREEITEM item) {
         for (const auto& f : kFavorites) {
             const std::wstring p = KnownFolder(*f.id);
             if (!p.empty()) {
-                AddTreeItem(item, T(f.name), p, true, kTreeFolder, GetRealIconIndex(p));
+                RequestTreeIcon(AddTreeItem(item, T(f.name), p, true, kTreeFolder, folderIcon), p);
                 ++added;
             }
         }

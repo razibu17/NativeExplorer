@@ -25,6 +25,10 @@ constexpr const wchar_t* kOther[] = {L"dib", L"heic", L"heif", L"avif", L"jxl", 
                                      L"cr3", L"nef",  L"arw",  L"orf",  L"rw2", L"raf", L"asf",  L"m2ts", L"mts",
                                      L"3gp", L"3g2",  L"flv",  L"vob",  L"ogv", L"mxf"};
 
+// Music: the usual formats are read even for files from the Internet, the others need a local file.
+constexpr const wchar_t* kCommonAudio[] = {L"mp3", L"m4a", L"aac", L"flac", L"wav", L"wma"};
+constexpr const wchar_t* kOtherAudio[] = {L"m4b", L"ogg", L"oga", L"opus", L"aif", L"aiff", L"mka"};
+
 constexpr const wchar_t* kVideos[] = {L"mp4", L"m4v", L"mov",  L"avi", L"mkv", L"webm", L"wmv", L"mpg", L"mpeg",
                                       L"asf", L"m2ts", L"mts", L"3gp", L"3g2", L"flv",  L"vob", L"ogv", L"mxf"};
 
@@ -53,9 +57,18 @@ bool IsVideoFile(const std::wstring& name) {
     return HasExtension(name, kVideos, std::size(kVideos));
 }
 
+bool IsAudioFile(const std::wstring& name) {
+    return HasExtension(name, kCommonAudio, std::size(kCommonAudio)) || HasExtension(name, kOtherAudio, std::size(kOtherAudio));
+}
+
+bool HasMediaInfo(const std::wstring& name) {
+    return IsMediaFile(name) || IsAudioFile(name);
+}
+
 MediaInfo ReadMediaInfo(const std::wstring& path) {
     MediaInfo m;
-    if (!IsMediaFile(path) || (!IsCommonMediaFile(path) && IsFromInternetZone(path))) {
+    const bool common = IsCommonMediaFile(path) || HasExtension(path, kCommonAudio, std::size(kCommonAudio));
+    if (!HasMediaInfo(path) || (!common && IsFromInternetZone(path))) {
         return m;
     }
     ComPtr<IPropertyStore> store;

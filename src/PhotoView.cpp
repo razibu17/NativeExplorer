@@ -447,14 +447,20 @@ void PhotoView::PaintItem(HDC hdc, int index, const RECT& cell, const PhotoItem&
             }
             const int left = cell.left + (w - size.cx) / 2;
             const int top = cell.top + (h - size.cy) / 2;
+            const RECT shown{left, top, left + size.cx, top + size.cy};
             if (index == playIndex_ && player_.Bitmap() && item.key == playKey_) {
-                PaintAnimation(hdc, RECT{left, top, left + size.cx, top + size.cy});
-            } else if (HBITMAP bmp = ScaledFor(hdc, *t, size)) {
-                HDC mem = CreateCompatibleDC(hdc);
-                HGDIOBJ old = SelectObject(mem, bmp);
-                BitBlt(hdc, left, top, size.cx, size.cy, mem, 0, 0, SRCCOPY);
-                SelectObject(mem, old);
-                DeleteDC(mem);
+                PaintAnimation(hdc, shown);
+            } else {
+                if (HBITMAP bmp = ScaledFor(hdc, *t, size)) {
+                    HDC mem = CreateCompatibleDC(hdc);
+                    HGDIOBJ old = SelectObject(mem, bmp);
+                    BitBlt(hdc, left, top, size.cx, size.cy, mem, 0, 0, SRCCOPY);
+                    SelectObject(mem, old);
+                    DeleteDC(mem);
+                }
+                if (item.video) {
+                    PaintVideoMark(hdc, shown, item.durationMs);
+                }
             }
         }
     }
@@ -531,6 +537,39 @@ void PhotoView::PaintTile(HDC hdc, int index, const RECT& cell, const PhotoItem&
     RECT text{cell.left + pad, cell.bottom - textArea - pad, cell.right - pad, cell.bottom - pad};
     SetTextColor(hdc, pal_->text);
     DrawTextW(hdc, item.name.c_str(), -1, &text, DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS | DT_WORDBREAK | DT_EDITCONTROL);
+}
+
+// Tells a video from a picture: a play sign in the top left corner, with the length when it is
+// known. Left out on a picture too small for it.
+void PhotoView::PaintVideoMark(HDC hdc, const RECT& picture, std::uint64_t durationMs) {
+    const int pad = Scale(5);
+    const int height = textH_ + Scale(4);
+    const int side = height * 9 / 20;  // the triangle
+    const std::wstring length = durationMs ? FormatDuration(MediaInfo{0, 0, durationMs}) : std::wstring();
+    SIZE text{};
+    if (!length.empty()) {
+        GetTextExtentPoint32W(hdc, length.c_str(), static_cast<int>(length.size()), &text);
+    }
+    const int width = height / 2 + side + (length.empty() ? height / 2 - side / 4 : Scale(5) + text.cx + Scale(7));
+    if (picture.right - picture.left < width + 2 * pad || picture.bottom - picture.top < height + 2 * pad) {
+        return;
+    }
+    const RECT badge{picture.left + pad, picture.top + pad, picture.left + pad + width, picture.top + pad + height};
+    Tint(hdc, badge, RGB(0, 0, 0), 150);
+    const int x = badge.left + height / 2 - side / 4;
+    const int y = badge.top + height / 2;
+    const POINT triangle[] = {{x, y - side / 2}, {x, y + side / 2}, {x + side * 7 / 8, y}};
+    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(WHITE_BRUSH));
+    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(WHITE_PEN));
+    Polygon(hdc, triangle, static_cast<int>(std::size(triangle)));
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    if (!length.empty()) {
+        RECT r{x + side + Scale(5), badge.top, badge.right, badge.bottom};
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(255, 255, 255));
+        DrawTextW(hdc, length.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    }
 }
 
 void PhotoView::PaintName(HDC hdc, const RECT& cell, const std::wstring& name) {
