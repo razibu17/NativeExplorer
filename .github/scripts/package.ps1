@@ -48,7 +48,7 @@ foreach ($alg in 'SHA256', 'SHA512') {
 $version = $Tag.TrimStart('v')
 $notes = @"
 Native Explorer $version for Windows 10/11 x64. Single executable, no installer.
-$(if ($notice) { "Browsing archives needs an installed 7-Zip. Contains bit7z (MPL-2.0); its source code is in ``third_party/bit7z`` of this repository." })
+$(if ($notice) { "Browsing archives other than ``.rpa`` needs an installed 7-Zip. Contains bit7z (MPL-2.0); its source code is in ``third_party/bit7z`` of this repository." })
 
 Built by GitHub Actions from tag ``$Tag``.
 
