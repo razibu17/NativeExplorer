@@ -370,7 +370,7 @@ void Serve(Host& host) {
 constexpr wchar_t kProfile[] = L"NativeExplorer.ArchiveReader";
 
 SRWLOCK g_sandboxLock = SRWLOCK_INIT;
-std::atomic<bool> g_profileUsed{false};
+HANDLE g_profileInUse = nullptr;  // exists as long as a window of the user has registered the sandbox
 std::wstring g_copyDir;
 std::wstring g_copyPath;
 HANDLE g_copyLock = INVALID_HANDLE_VALUE;  // nobody can change the copy while it is open
@@ -384,19 +384,57 @@ struct Sid {
     }
 };
 
-// Windows does not start a process in a sandbox that is not registered.
-bool GetSandbox(Sid* sid) {
-    g_profileUsed = true;
-    HRESULT hr = CreateAppContainerProfile(kProfile, L"Native Explorer archive reader", L"Native Explorer archive reader",
-                                           nullptr, 0, &sid->p);
-    if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-        hr = DeriveAppContainerSidFromAppContainerName(kProfile, &sid->p);
+// The registration is shared by all the windows of the user: one at a time may change it.
+class RegistrationLock {
+public:
+    RegistrationLock() : mutex_(CreateMutexW(nullptr, FALSE, L"Local\\NativeExplorer.ArchiveReader.Lock")) {
+        const DWORD r = mutex_ ? WaitForSingleObject(mutex_, 15000) : WAIT_FAILED;
+        owned_ = r == WAIT_OBJECT_0 || r == WAIT_ABANDONED;
     }
-    if (FAILED(hr)) {
-        SetLastError(HRESULT_FACILITY(hr) == FACILITY_WIN32 ? static_cast<DWORD>(HRESULT_CODE(hr)) : ERROR_INTERNAL_ERROR);
+    RegistrationLock(const RegistrationLock&) = delete;
+    RegistrationLock& operator=(const RegistrationLock&) = delete;
+    ~RegistrationLock() {
+        if (owned_) {
+            ReleaseMutex(mutex_);
+        }
+        if (mutex_) {
+            CloseHandle(mutex_);
+        }
+    }
+    bool Owned() const { return owned_; }
+
+private:
+    HANDLE mutex_;
+    bool owned_ = false;
+};
+constexpr wchar_t kInUse[] = L"Local\\NativeExplorer.ArchiveReader.InUse";
+
+// Windows does not start a process in a sandbox that is not registered. Done once: Windows writes files and
+// registry keys for it, and refuses if it is already busy with them. again: the registration has disappeared.
+bool RegisterSandbox(bool again) {
+    const RegistrationLock lock;
+    if (!lock.Owned()) {
+        SetLastError(ERROR_TIMEOUT);
         return false;
     }
-    return true;
+    if (g_profileInUse && !again) {
+        return true;
+    }
+    HRESULT hr = S_OK;
+    for (int attempt = 0; attempt < 40; ++attempt) {  // 2 s: an antivirus can hold the files for a moment
+        Sid sid;
+        hr = CreateAppContainerProfile(kProfile, L"Native Explorer archive reader", L"Native Explorer archive reader", nullptr,
+                                       0, &sid.p);
+        if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+            if (!g_profileInUse) {
+                g_profileInUse = CreateSemaphoreW(nullptr, 0, 1, kInUse);
+            }
+            return true;
+        }
+        Sleep(50);
+    }
+    SetLastError(HRESULT_FACILITY(hr) == FACILITY_WIN32 ? static_cast<DWORD>(HRESULT_CODE(hr)) : ERROR_INTERNAL_ERROR);
+    return false;
 }
 
 // Windows refuses to start a sandboxed process from some places, such as a network share: a copy of this
@@ -460,9 +498,15 @@ bool StartSandboxed(const std::wstring& args, const std::vector<HANDLE>& handles
     DWORD strict = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;  // "less privileged" AppContainer
     // No console: a console would be another process.
     constexpr DWORD kFlags = DETACHED_PROCESS;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        Sid sid;
-        if (!GetSandbox(&sid)) {
+    Sid sid;
+    if (FAILED(DeriveAppContainerSidFromAppContainerName(kProfile, &sid.p))) {
+        SetLastError(ERROR_INTERNAL_ERROR);
+        return false;
+    }
+    bool again = false;
+    DWORD error = 0;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (!RegisterSandbox(again)) {
             return false;
         }
         SECURITY_CAPABILITIES capabilities{};
@@ -492,15 +536,20 @@ bool StartSandboxed(const std::wstring& args, const std::vector<HANDLE>& handles
         if (StartHelper(exe, args, handles, attributes, kFlags, pi)) {
             return true;
         }
-        const DWORD error = GetLastError();
+        error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND) {
-            continue;  // another window has just removed the registration when it closed
+            again = true;  // removed by something else, such as a cleaning tool
+            continue;
+        }
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) {
+            Sleep(100);  // Windows or an antivirus is busy with these files
+            continue;
         }
         if (copy || LocalCopy().empty()) {
-            SetLastError(error);
-            return false;
+            break;
         }
     }
+    SetLastError(error);
     return false;
 }
 
@@ -950,11 +999,21 @@ void CleanArchiveHost() {
     }
     g_copyPath.clear();  // the file goes with the temporary folder
     g_copyDir.clear();
-    if (g_profileUsed) {
-        DeleteAppContainerProfile(kProfile);  // with the private folder of the sandbox
-        g_profileUsed = false;
-    }
     ReleaseSRWLockExclusive(&g_sandboxLock);
+    const RegistrationLock lock;
+    if (!g_profileInUse || !lock.Owned()) {
+        return;
+    }
+    // The last window removes the registration, with the private folder of the sandbox.
+    CloseHandle(g_profileInUse);
+    g_profileInUse = nullptr;
+    const HANDLE others = CreateSemaphoreW(nullptr, 0, 1, kInUse);
+    if (others && GetLastError() != ERROR_ALREADY_EXISTS) {
+        DeleteAppContainerProfile(kProfile);
+    }
+    if (others) {
+        CloseHandle(others);
+    }
 }
 
 #ifdef FILEOPS_TEST

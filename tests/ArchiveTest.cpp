@@ -15,6 +15,7 @@
 #include <map>
 #include <thread>
 #include <tlhelp32.h>
+#include <userenv.h>
 #include <winsock2.h>
 
 static ExternalTools g_tools;
@@ -760,13 +761,18 @@ static void TestRpa() {
 
 // --- Sandboxed reader --------------------------------------------------------------------------
 
-static int Children() {
+static int Children(std::wstring* names = nullptr) {
     const HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W p{sizeof(p)};
     int n = 0;
     for (BOOL more = Process32FirstW(h, &p); more; more = Process32NextW(h, &p)) {
-        n += p.th32ParentProcessID == GetCurrentProcessId() && _wcsicmp(p.szExeFile, L"whoami.exe") != 0 &&
-             _wcsicmp(p.szExeFile, L"conhost.exe") != 0;
+        if (p.th32ParentProcessID == GetCurrentProcessId() && _wcsicmp(p.szExeFile, L"whoami.exe") != 0 &&
+            _wcsicmp(p.szExeFile, L"conhost.exe") != 0) {
+            ++n;
+            if (names) {
+                *names += std::wstring(p.szExeFile) + L" (" + std::to_wstring(p.th32ProcessID) + L", " + std::to_wstring(p.cntThreads) + L" threads) ";
+            }
+        }
     }
     CloseHandle(h);
     return n;
@@ -817,6 +823,34 @@ static void TestSandbox() {
     CHECK(!Exists(secret + L".new") && ReadBytes(secret) == "secret", L"nothing changed by the attempts");
     closesocket(server);
 
+    // Several archives at once, while the registration of the sandbox disappears.
+    std::atomic<int> read{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 6; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 5; ++i) {
+                ArcProgress own;
+                ArchiveHostClient client(own);
+                const ArcError result = client.Open({}, archive, {}, 0);
+                if (result.Ok()) {
+                    ++read;
+                } else {
+                    wprintf(L"  %s\n", result.Text().c_str());
+                }
+            }
+        });
+    }
+    for (auto& t : threads) {
+        t.join();
+    }
+    CHECK(read == 30, L"30 archives read, 6 at a time");
+    DeleteAppContainerProfile(L"NativeExplorer.ArchiveReader");
+    {
+        ArchiveHostClient client(progress);
+        e = client.Open({}, archive, {}, 0);
+        CHECK(e.Ok(), L"registration of the sandbox removed by something else: made again");
+    }
+
     // Reader that misbehaves.
     const struct {
         std::uint32_t mode;
@@ -830,8 +864,14 @@ static void TestSandbox() {
     for (const auto& h : hostile) {
         g_testReader = h.mode;
         const auto job = Job(ExtractRequest(archive, dest));
-        CHECK(job->message.find(T(S::ArcReaderStopped)) != std::wstring::npos && job->extracted.empty() && job->stagingDir.empty() &&
-                  EnumerateDirectory(dest, true).empty() && Children() == 0,
+        std::wstring children;
+        const bool noChild = Children(&children) == 0;
+        const size_t left = EnumerateDirectory(dest, true).size();
+        const bool stopped = job->message.find(T(S::ArcReaderStopped)) != std::wstring::npos;
+        if (!stopped || !noChild || left > 0) {
+            wprintf(L"  message: %s | items left: %zu | processes: %s\n", job->message.c_str(), left, children.c_str());
+        }
+        CHECK(stopped && job->extracted.empty() && job->stagingDir.empty() && left == 0 && noChild,
               (std::wstring(L"hostile reader: ") + h.label).c_str());
     }
     g_testReader = 20;
