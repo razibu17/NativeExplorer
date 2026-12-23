@@ -30,8 +30,9 @@ struct RpaEntry {
 };
 
 // Index of a supported archive. Every segment is inside the file.
-// False: *error is the Windows error, or 0 if the archive is damaged. Can throw std::bad_alloc.
-bool ReadRpaIndex(HANDLE file, std::vector<RpaEntry>* entries, DWORD* error);
+// False: *error is the Windows error, or 0 if the archive is refused: *runsCode tells if its index asks Python to
+// run code, otherwise it is damaged. Can throw std::bad_alloc.
+bool ReadRpaIndex(HANDLE file, std::vector<RpaEntry>* entries, DWORD* error, bool* runsCode);
 
 // Reads at a position. Fewer bytes than asked is a failure (ERROR_HANDLE_EOF).
 bool ReadFileAt(HANDLE file, std::uint64_t offset, void* data, DWORD size);

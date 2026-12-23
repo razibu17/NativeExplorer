@@ -66,6 +66,7 @@ struct Tab {
     std::shared_ptr<ArcProgress> listing;
     std::wstring archiveNote;
     bool passwordRefused = false;  // the prompt was cancelled: automatic refreshes do not ask again
+    bool codeWarned = false;       // warning about a hostile archive already shown, same reason
 
     bool searchMode = false;
     bool searching = false;

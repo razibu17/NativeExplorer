@@ -323,6 +323,8 @@ public:
 
     explicit Pickle(std::string_view data) : data_(data) {}
     const Node& At(Ref r) const { return nodes_[r]; }
+    // After a failure: it was refused because it names a function or creates an object, which plain data never does.
+    bool RunsCode() const { return runsCode_; }
 
     // False: damaged, or something else than plain data.
     bool Load(Ref* root) {
@@ -550,13 +552,30 @@ private:
     bool KnownName() {
         std::string_view module;
         std::string_view name;
-        if (!Line(&module) || !Line(&name)) {
+        return Line(&module) && Line(&name) && KnownName(module, name);
+    }
+    bool KnownNameOnStack() {
+        std::vector<Ref> v;
+        if (!Pop(2, &v)) {
             return false;
         }
+        if (nodes_[v[0]].kind != Kind::Text || nodes_[v[1]].kind != Kind::Text) {
+            return CodeRefused();
+        }
+        return KnownName(nodes_[v[0]].text, nodes_[v[1]].text);
+    }
+    bool KnownName(std::string_view module, std::string_view name) {
         if ((module == "__builtin__" || module == "builtins") && name == "bytes") {
             return Push({Kind::BytesType, 0, {}, {}});
         }
-        return module == "_codecs" && name == "encode" && Push({Kind::EncodeFunction, 0, {}, {}});
+        if (module == "_codecs" && name == "encode") {
+            return Push({Kind::EncodeFunction, 0, {}, {}});
+        }
+        return CodeRefused();
+    }
+    bool CodeRefused() {
+        runsCode_ = true;
+        return false;
     }
     bool KnownCall() {
         std::vector<Ref> v;
@@ -676,8 +695,22 @@ private:
         // Bytes of Python 3 in an old protocol
         case 'c':
             return KnownName();
+        case 0x93:  // same as 'c', with the two names on the stack
+            return KnownNameOnStack();
         case 'R':
             return KnownCall();
+        // Objects, and functions designated in other ways
+        case 'i':   // INST
+        case 'o':   // OBJ
+        case 'b':   // BUILD
+        case 'P':   // PERSID
+        case 'Q':   // BINPERSID
+        case 0x81:  // NEWOBJ
+        case 0x92:  // NEWOBJ_EX
+        case 0x82:  // EXT1
+        case 0x83:  // EXT2
+        case 0x84:  // EXT4
+            return CodeRefused();
         default:
             return false;
         }
@@ -690,6 +723,7 @@ private:
     std::unordered_map<std::uint64_t, Ref> memo_;
     std::vector<std::unique_ptr<std::string>> owned_;  // decoded strings
     size_t ownedByCalls_ = 0;
+    bool runsCode_ = false;
 };
 
 // =================================================================================================
@@ -836,9 +870,10 @@ RpaType IdentifyRpa(HANDLE file, bool hasIndexFile) {
     return {L"?", false};
 }
 
-bool ReadRpaIndex(HANDLE file, std::vector<RpaEntry>* entries, DWORD* error) {
+bool ReadRpaIndex(HANDLE file, std::vector<RpaEntry>* entries, DWORD* error, bool* runsCode) {
     entries->clear();
     *error = 0;
+    *runsCode = false;
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(file, &size)) {
         *error = GetLastError();
@@ -879,5 +914,9 @@ bool ReadRpaIndex(HANDLE file, std::vector<RpaEntry>* entries, DWORD* error) {
     }
     Pickle pickle(index);
     Pickle::Ref root = 0;
-    return pickle.Load(&root) && Interpret(pickle, root, key, fileSize, entries);
+    if (!pickle.Load(&root)) {
+        *runsCode = pickle.RunsCode();
+        return false;
+    }
+    return Interpret(pickle, root, key, fileSize, entries);
 }

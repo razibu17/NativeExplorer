@@ -711,9 +711,6 @@ static void TestRpa() {
         {L"negative length", index("]" + PickleInt(34) + PickleInt(~size_t{0}) + "\x86" "a")},
         {L"entries that share the same bytes to fill the disk", bomb},
         {L"list that contains itself", RawRpa("", StoredZlib(cycle))},
-        {L"call of a function", RawRpa("", StoredZlib("cos\nsystem\n(S'calc.exe'\ntR."))},
-        {L"name of a function", index("cos\nsystem\n")},
-        {L"object", RawRpa("", StoredZlib("(ios\nsystem\n."))},
         {L"not a dictionary", RawRpa("", StoredZlib("]."))},
         {L"empty stack", RawRpa("", StoredZlib("."))},
         {L"no index", RawRpa("", "")},
@@ -732,6 +729,31 @@ static void TestRpa() {
         CHECK(!listed && e.status == ArcStatus::Damaged && e.type == L"RPA-3.0" && job->message.find(L"RPA-3.0") != std::wstring::npos &&
                   job->extracted.empty() && EnumerateDirectory(dest, true).empty(),
               (std::wstring(L"damaged: ") + label).c_str());
+    }
+
+    // Indexes that try to run code: a warning of their own.
+    const std::string osSystem = "\x8c\x02" "os" "\x8c\x06" "system" "\x93";
+    const std::pair<const wchar_t*, std::string> code[] = {
+        {L"call of a function", RawRpa("", StoredZlib("cos\nsystem\n(S'calc.exe'\ntR."))},
+        {L"name of a function", index("cos\nsystem\n")},
+        {L"call of a function, protocol 4", RawRpa("", StoredZlib("\x80\x04" + osSystem + "\x8c\x04" "calc" "\x85R."))},
+        {L"hidden in a normal index", index("]" + PickleInt(34) + PickleInt(1) + osSystem + "\x87" "a")},
+        {L"function name that is not text", RawRpa("", StoredZlib("K\x01K\x02\x93."))},
+        {L"object", RawRpa("", StoredZlib("(ios\nsystem\n."))},
+        {L"new object", RawRpa("", StoredZlib("})\x81."))},
+        {L"state of an object", RawRpa("", StoredZlib("}}b."))},
+        {L"registered function", RawRpa("", StoredZlib("\x82\x01."))},
+        {L"persistent object", RawRpa("", StoredZlib("Px\n."))},
+    };
+    for (const auto& [label, data] : code) {
+        const std::wstring path = JoinPath(dir, L"code.rpa");
+        WriteBytes(path, data);
+        const bool listed = ListArchive(L"", path, {}, progress, &e) != nullptr;
+        const auto job = Job(ExtractRequest(path, dest));
+        CHECK(!listed && e.status == ArcStatus::RunsCode && e.type == L"RPA-3.0" &&
+                  job->message.find(T(S::ArcRunsCode)) != std::wstring::npos && job->extracted.empty() &&
+                  EnumerateDirectory(dest, true).empty(),
+              (std::wstring(L"tries to run code: ") + label).c_str());
     }
 
     // Types.

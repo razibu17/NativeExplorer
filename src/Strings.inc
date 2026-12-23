@@ -182,6 +182,8 @@ NE_STR(ArcWrongPassword, L"Password missing or incorrect", L"Mot de passe absent
 NE_STR(ArcDamaged, L"The archive is damaged, or its content does not match its extension",
        L"L'archive est endommagée, ou son contenu ne correspond pas à son extension")
 NE_STR(ArcUnsupported, L"This type of archive is not supported", L"Ce type d'archive n'est pas pris en charge")
+NE_STR(ArcRunsCode, L"Warning: this archive tries to run code on your computer, as hostile archives do. It was not opened, and nothing was run",
+       L"Attention : cette archive tente d'exécuter du code sur votre ordinateur, comme le font les archives hostiles. Elle n'a pas été ouverte, et rien n'a été exécuté")
 NE_STR(ArcReaderStopped, L"The archive reader stopped unexpectedly: the archive may be damaged or hostile",
        L"Le lecteur d'archives s'est arrêté de façon inattendue : l'archive est peut-être endommagée ou hostile")
 NE_STR(ArcNoSandbox, L"The archive was not opened: the protected process that reads archives could not start",

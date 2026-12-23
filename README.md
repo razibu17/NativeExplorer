@@ -249,7 +249,7 @@ Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-
 | both | yes | all of the above | all of the above |
 | neither | no | no | no |
 
-**Ren'Py archives** (`.rpa`, from games made with the Ren'Py engine) are the exception: Native Explorer reads them by itself, whatever is installed. Types RPA-2.0 and RPA-3.0 can be browsed and extracted, but not created. The status bar shows the type of the archive. The other types (RPA-1.0, RPA-3.2, RPA-4.0, ZiX…) are identified and reported as not supported.
+**Ren'Py archives** (`.rpa`, from games made with the Ren'Py engine) are the exception: Native Explorer reads them by itself, whatever is installed. Types RPA-2.0 and RPA-3.0 can be browsed and extracted, but not created. The status bar shows the type of the archive. The other types (RPA-1.0, RPA-3.2, RPA-4.0, ZiX…) are identified and reported as not supported. If the index of an archive tries to run code, which only a hostile archive should do, a warning says so and the archive is not opened.
 
 **Browsing.** Double-click an archive to open it like a folder. Its content has an ordinary address, such as `C:\Downloads\photos.zip\2026`, so tabs, history, sorting, views and the name filter work.
 - An archive is **read-only** here: rename, delete, paste, drag and drop, preview and recursive search are not available inside it. Right-click to extract, or press F6 to extract the selection to the other pane.

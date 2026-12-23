@@ -9,7 +9,7 @@
 
 enum class ArchiveKind : std::uint32_t { Zip, SevenZip, Rar, Tar, GZip, TarGz, Rpa };
 
-enum class ReadStatus : std::uint32_t { Ok, NoEngine, Password, Damaged, Failed, Unsupported };
+enum class ReadStatus : std::uint32_t { Ok, NoEngine, Password, Damaged, Failed, Unsupported, RunsCode };
 struct ReadResult {
     ReadStatus status = ReadStatus::Ok;
     DWORD code = 0;  // Failed: Windows error

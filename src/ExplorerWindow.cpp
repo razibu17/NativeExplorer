@@ -3502,6 +3502,7 @@ void ExplorerWindow::CommitNavigation(int paneIndex, Tab& t, const std::wstring&
     }
     t.archiveNote.clear();
     t.passwordRefused = false;
+    t.codeWarned = false;
     if (addHistory) {
         if (!t.history.empty() && t.historyIndex + 1 < t.history.size()) {
             t.history.erase(t.history.begin() + static_cast<std::ptrdiff_t>(t.historyIndex + 1), t.history.end());
@@ -3716,6 +3717,12 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
     }
     if (!t->archive.empty() && t->error == 0 && NeedsSevenZip(t->archive)) {
         PostMessageW(hwnd_, WM_ARCHIVER_CHECK, kArchiveUsed, 0);
+    }
+    if (t->error == ArcErrorCode(ArcStatus::RunsCode) && displayed && !t->codeWarned) {
+        t->codeWarned = true;
+        const std::wstring message = FileNameOf(t->archive) + L"\n\n" + T(S::ArcRunsCode) + L".";
+        MessageBoxW(hwnd_, message.c_str(), L"Native Explorer", MB_ICONWARNING | MB_OK);
+        return;  // the tab may have been closed in the meantime
     }
     if (t->error == ArcErrorCode(ArcStatus::Password) && displayed && !passwordPrompt_ && !t->passwordRefused) {
         // The names themselves are encrypted.

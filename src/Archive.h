@@ -25,7 +25,7 @@ bool SafeEntryPath(const std::wstring& raw, std::wstring* safe);
 // dangerous types would never be complete.
 bool IsHarmlessToOpen(const std::wstring& name);
 
-enum class ArcStatus { Ok, Cancelled, NoEngine, Password, Damaged, Failed, Unsupported, ReaderStopped, NoSandbox };
+enum class ArcStatus { Ok, Cancelled, NoEngine, Password, Damaged, Failed, Unsupported, ReaderStopped, NoSandbox, RunsCode };
 struct ArcError {
     ArcStatus status = ArcStatus::Ok;
     DWORD code = 0;     // Failed, NoSandbox: Windows error

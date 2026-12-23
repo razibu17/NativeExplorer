@@ -145,6 +145,9 @@ bool DecodeResult(const std::vector<BYTE>& bytes, ArcError* error) {
     case ReadStatus::Unsupported:
         error->status = ArcStatus::Unsupported;
         break;
+    case ReadStatus::RunsCode:
+        error->status = ArcStatus::RunsCode;
+        break;
     case ReadStatus::Failed:
         error->status = ArcStatus::Failed;
         error->code = code;
@@ -308,10 +311,11 @@ void Serve(Host& host) {
         const RpaType t = IdentifyRpa(host.file, request.hasIndexFile);
         rpaType = t.name;
         DWORD code = 0;
+        bool runsCode = false;
         if (!t.supported) {
             result.status = ReadStatus::Unsupported;
-        } else if (!ReadRpaIndex(host.file, &rpaEntries, &code)) {
-            result = {code ? ReadStatus::Failed : ReadStatus::Damaged, code};
+        } else if (!ReadRpaIndex(host.file, &rpaEntries, &code, &runsCode)) {
+            result = {code ? ReadStatus::Failed : runsCode ? ReadStatus::RunsCode : ReadStatus::Damaged, code};
         }
     } else {
         SevenZipReader::Source source;

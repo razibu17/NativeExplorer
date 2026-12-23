@@ -446,6 +446,9 @@ std::wstring ArcError::Text() const {
     case ArcStatus::Unsupported:
         s = T(S::ArcUnsupported);
         break;
+    case ArcStatus::RunsCode:
+        s = T(S::ArcRunsCode);
+        break;
     case ArcStatus::ReaderStopped:
         s = T(S::ArcReaderStopped);
         break;
