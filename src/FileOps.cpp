@@ -820,6 +820,11 @@ FileStamp StampOf(const std::wstring& path) {
 }
 
 bool RemoveTree(const std::wstring& dir) {
+    // An empty or relative path would designate the current folder, which can be any folder of the user.
+    if (PathIsRelativeW(dir.c_str())) {
+        SetLastError(ERROR_INVALID_NAME);
+        return false;
+    }
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW(JoinPath(dir, L"*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {

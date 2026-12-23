@@ -81,7 +81,7 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Background file operations** | Copy, move, delete and paste never freeze the window. They use Windows' own progress and conflict dialogs. |
 | **Delete** | Del moves to the **Recycle Bin**, with Windows' confirmation if it is enabled. Shift+Del deletes permanently. |
 | **Undo** | Ctrl+Z undoes the last copy, move, rename, Recycle Bin deletion, extraction or compression. |
-| **Archives** | With 7-Zip installed, `.zip`, `.7z`, `.rar`, `.gz`, `.tgz` and `.tar` files open like folders. Extract all or part of them, create `.zip` and `.7z`. Commands of 7-Zip and WinRAR are offered too. See [Archives](#archives). |
+| **Archives** | With 7-Zip installed, `.zip`, `.7z`, `.rar`, `.gz`, `.tgz` and `.tar` files open like folders. Extract all or part of them, create `.zip` and `.7z`. Commands of 7-Zip and WinRAR are offered too. Ren'Py archives (`.rpa`) open and extract without 7-Zip. See [Archives](#archives). |
 | **Edit** | *Edit with Notepad++* and *Edit with Notepad* in the context menu. F4 uses Notepad++ when it is installed, otherwise Notepad. |
 | **File hashes** | SHA-256 and SHA-512 of one or more files, computed in the background in a separate window (*SHA-256 / SHA-512…* in the context menu). Results can be copied in `sha256sum` format. |
 | **Folder sizes** | Computed on demand in the background (Ctrl+Shift+S, or "Calculate size" in the context menu). |
@@ -249,15 +249,21 @@ Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-
 | both | yes | all of the above | all of the above |
 | neither | no | no | no |
 
+**Ren'Py archives** (`.rpa`, from games made with the Ren'Py engine) are the exception: Native Explorer reads them by itself, whatever is installed. Types RPA-2.0 and RPA-3.0 can be browsed and extracted, but not created. The status bar shows the type of the archive. The other types (RPA-1.0, RPA-3.2, RPA-4.0, ZiX…) are identified and reported as not supported.
+
 **Browsing.** Double-click an archive to open it like a folder. Its content has an ordinary address, such as `C:\Downloads\photos.zip\2026`, so tabs, history, sorting, views and the name filter work.
 - An archive is **read-only** here: rename, delete, paste, drag and drop, preview and recursive search are not available inside it. Right-click to extract, or press F6 to extract the selection to the other pane.
 - Opening a file extracts a read-only copy to a temporary folder, removed when the application exits. Save your changes elsewhere.
-- Up to 200,000 entries are shown. Without 7-Zip, archives open with their usual application.
+- Up to 200,000 entries are shown. Without 7-Zip, archives other than `.rpa` open with their usual application.
+
+**Archives you do not trust.** Native Explorer reads archives in a separate process that has no access to your files or to the network (see [Security notes](#security-notes)). For an archive of unknown origin, prefer the built-in commands: those of 7-Zip and WinRAR start these programs with your rights.
 
 **Extracting** (*Archive* submenu of the context menu): *Extract here*, *Extract to "name\"*, *Extract to the other pane* and *Extract to…*.
 - Files first go to a hidden temporary folder in the destination, then are moved into place. Windows asks about every name conflict, so **nothing is overwritten silently**. A cancelled or failed extraction leaves nothing behind.
 - Password-protected archives are supported, including those with encrypted names. Passwords are never saved.
 - `.tar.gz` and `.tgz` are unpacked completely, in one step.
+- Multi-part `.rar` archives: open the first part.
+- An extraction that would fill the disk is refused or stopped: 1 GB stays free, or 5% of a small volume.
 
 **Keeping 7-Zip and WinRAR up to date.** The first time you use an archive, Native Explorer asks whether it may check once a week that these programs, if installed, are the latest versions. If you accept, it tells you when a newer version exists and can open the official website. It never downloads or installs anything. Without a network connection the check is skipped. *? → Check for 7-Zip and WinRAR updates weekly* changes this choice; turning it on checks at once. The latest WinRAR version is read from the winget catalog, which can be a few days late; translated versions of WinRAR can come out later than the English one.
 
@@ -402,7 +408,7 @@ The `tests` folder holds nine automated test suites. `FileOpsTest.cpp` runs the 
 - folder-size computation and cancellation
 - SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting, 7-Zip and WinRAR version check without network access (`ToolsTest.cpp`)
 - sort order compared with the Windows function that Explorer uses, detection of a refresh without change, search on one and several threads (same results, limit, cancellation, links not followed), `date:` option (`ListTest.cpp`)
-- archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. This needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
+- archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. `.rpa` archives made with Python, damaged or hostile ones, and unsupported types. The sandbox seen from the inside (files, registry, programs, memory and network must be refused), readers that misbehave, disk space. All but the `.rpa` and sandbox parts needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
 - folder comparison and synchronization, mirror and undo, unreadable folders, junctions, files that change in between, media columns, scripts run from folders with unusual names (`SyncTest.cpp`)
 - batch rename: rules, conflicts, swaps and chains of names, folders with their content, cancellation, undo (`RenameTest.cpp`)
 - views per folder, address bar, placement of the Photos view, pictures and their orientation, damaged context-menu messages (`ViewTest.cpp`)
@@ -465,6 +471,10 @@ src/
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
   Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
+  ArchiveHost.*       sandboxed process that reads archives, and the checks of what it sends
+  SevenZipReader.*    reads archives with 7z.dll, in the sandboxed process
+  HelperProcess.*     messages and start of the two helper processes
+  RpaArchive.*        reads the index of Ren'Py archives (.rpa): zlib and pickle, without any library
   ArchiveJobs.*       background extraction and compression, progress and password windows
   UpdateCheck.*       weekly check for a newer 7-Zip or WinRAR
   Hash.*              SHA-256 / SHA-512 (Windows CNG) and the results window
@@ -476,6 +486,8 @@ tests/
   FileOpsTest.cpp     automated file-operation test suite
   ToolsTest.cpp       hashes, argument quoting, starting an editor
   ArchiveTest.cpp     archives
+  RpaFuzz.cpp         fuzzer for the reader of .rpa archives (run by hand)
+  HostFuzz.cpp        fuzzer for the messages of the archive reader (run by hand)
   ListTest.cpp        sorting, refresh, recursive search, date filter
   SyncTest.cpp        folder synchronization, media columns, scripts
   RenameTest.cpp      batch rename
@@ -523,11 +535,20 @@ Delete the key to reset everything.
 - **Privacy:** the recent folders and the views per folder are stored in the registry, in your user profile. Both can be cleared from the menus.
 - **Preview handlers** run out of process (`CLSCTX_LOCAL_SERVER`), as in Explorer.
 - **Mark-of-the-Web:** files extracted from an archive that comes from the Internet get the same mark. Files that come from the Internet (ZoneId ≥ 3) get no third-party preview handler, and only thumbnails for common image formats. Their dimensions and length are read for common image and video formats only.
+- **Icons of shortcuts:** a shortcut can name an icon on any server, and Windows then sends that server your account name and a hash of your password as soon as the icon is displayed. Shortcuts that come from the Internet or name a server (`\\server\…`) therefore keep the generic icon, even if the server is yours. Folder pictures chosen by a `desktop.ini` are checked in the same way.
 - **External programs** (7-Zip, WinRAR, Notepad++, Notepad) are located through `HKEY_LOCAL_MACHINE`, `Program Files` and System32 only, never through `PATH` or per-user settings, and started by absolute path without a command interpreter.
-- **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date:** it reads the archives inside Native Explorer's process, so a flaw in it would affect this program as well.
+- **Archives are read in a sandbox:** a second process (the same executable, started with `/archivehost`), one per operation, that ends with it.
+  - It is an AppContainer of the stricter kind (LPAC) without any capability, in a job object: it cannot open or change your files or the registry, use the network or start a program. All it can write to is its own private folder, which is removed at exit. Dynamic code, extension points and DLLs from the network are blocked too.
+  - It only receives the archive as an open read-only handle, and one temporary file for `.tar.gz`. Other parts of a multi-part archive are given on request, only if their name follows from that of the archive.
+  - It sends back a list and bytes. The window's process checks every message as if the reader were hostile, chooses every path and writes every file. `tests/HostFuzz.cpp` attacks these checks with random data.
+  - If the sandbox cannot start, the archive is not opened: it is never read outside of it. Windows refuses to start a sandbox from some places, such as a network share: a copy of the program in the temporary folder is then used, and removed at exit. Starting from a USB drive has not been tested.
+  - **What it does not cover:** the creation of archives (7-Zip then reads your own files, inside Native Explorer), the commands of 7-Zip and WinRAR, what you do with the extracted files, and flaws of Windows itself.
+- **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date** all the same.
 - **Internet access:** the only connections that the program makes by itself are those of the weekly version check, off until you accept it. It sends one HTTPS request to `github.com/ip7z/7zip` for 7-Zip and one to the winget catalog on `api.github.com` for WinRAR, each only if the program is installed, without cookies, credentials or any information about you or your files. GitHub sees your IP address. Only version numbers are read from the answers.
 - **bit7z** is compiled into the program, so it is only updated with a new version of Native Explorer. A weekly GitHub Actions job (`.github/workflows/check-bit7z.yml`) compares it with the latest release and the published security advisories, and opens an issue when an update is needed.
-- **Hostile archives:** entries with `..`, an absolute path, a drive letter or a name that Windows cannot hold are left out and reported, as are symbolic and hard links. When 7-Zip or WinRAR does the extraction, their own protections apply.
+- **Hostile archives:** entries with `..`, an absolute path, a drive letter, invisible characters that reverse the text (to disguise an extension) or a name that Windows cannot hold are left out and reported, as are symbolic and hard links. When 7-Zip or WinRAR does the extraction, their own protections apply.
+- **Opening a file from an archive:** pictures, sounds, videos and plain documents open at once. For any other type (programs, scripts, shortcuts, unknown types…), Native Explorer asks first, and the default answer is No.
+- **Ren'Py archives:** their index is a Python *pickle*, a format that can run any code when Python loads it. Native Explorer has its own reader, which only understands dictionaries, lists, tuples, strings and integers, refuses everything else and never executes anything. Sizes are limited, every position is checked against the size of the file, and archives whose entries share the same bytes to fill the disk are refused. `tests/RpaFuzz.cpp` attacks this reader with random data.
 - **Scripts:** opening a `.ps1` file runs it, while Windows opens it in an editor by default. The PowerShell execution policy of Windows applies and is never bypassed. `.bat` and `.cmd` files that come from the Internet, or whose path contains `%`, go through the normal Windows launch instead: the Windows security warning is kept, but the console can then close by itself.
 - **"Open terminal here"** never puts the folder path on a command line. The path is passed only as the working directory, and the executables are started by absolute path.
 - **Renaming** rejects names containing path separators or reserved characters, so a rename can never move a file somewhere else.
@@ -544,6 +565,7 @@ Delete the key to reset everything.
 - Recent versions of Windows have no decoder for Dolby (AC-3, E-AC-3) and DTS sound: such videos, often `.mkv`, play without sound, with a note under the picture.
 - While a video plays, the folder it is in cannot be renamed or moved: select another item first.
 - The Photos view and the large preview are not available inside archives.
+- Ren'Py archives (`.rpa`): types RPA-2.0 and RPA-3.0 only, and they cannot be created. The format stores no dates.
 - Archives cannot be modified in place, and archives that 7-Zip or WinRAR creates from its own dialog are not recorded for Ctrl+Z.
 
 **Ideas for future versions**

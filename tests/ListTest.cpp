@@ -1,8 +1,10 @@
 // Test bench: sort order, refresh without change, recursive search on several threads, date filter.
 // Usage: ListTest.exe <empty work folder>     (built and run by tests/run-tests.ps1)
 #include "DateFilter.h"
+#include "IconLoader.h"
 #include "ShellOps.h"
 #include "Sorting.h"
+#include "resource.h"
 #include "TestUtil.h"
 
 #include <clocale>
@@ -284,6 +286,122 @@ void TestIcons(const std::wstring& base) {
 
 }  // namespace
 
+// A named pipe of this program, reached through \\localhost, plays the part of a server.
+class FakeServer {
+public:
+    explicit FakeServer(const std::wstring& name) {
+        pipe_ = CreateNamedPipeW((L"\\\\.\\pipe\\" + name).c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, 0, 4, 100, 100, 0, nullptr);
+        o_.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        ConnectNamedPipe(pipe_, &o_);
+    }
+    ~FakeServer() {
+        CancelIo(pipe_);
+        CloseHandle(pipe_);
+        CloseHandle(o_.hEvent);
+    }
+    bool Contacted() const { return WaitForSingleObject(o_.hEvent, 1000) == WAIT_OBJECT_0; }
+
+private:
+    HANDLE pipe_ = nullptr;
+    OVERLAPPED o_{};
+};
+
+void MakeShortcut(const std::wstring& path, const wchar_t* target, const wchar_t* icon, const wchar_t* arguments = L"") {
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> file;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.Put()))) &&
+        SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(file.Put())))) {
+        link->SetPath(target);
+        link->SetArguments(arguments);
+        if (icon) {
+            link->SetIconLocation(icon, 0);
+        }
+        file->Save(path.c_str(), TRUE);
+    }
+}
+
+std::string Utf16(const std::string& s) {
+    std::string out = "\xFF\xFE";
+    for (const char c : s) {
+        out += c;
+        out += '\0';
+    }
+    return out;
+}
+
+void TestIconServers(const std::wstring& base) {
+    wprintf(L"[Icons that name a server]\n");
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const std::wstring dir = JoinPath(base, L"servers");
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring remote = JoinPath(dir, L"remote.lnk");
+    const std::wstring local = JoinPath(dir, L"local.lnk");
+    MakeShortcut(remote, L"C:\\Windows\\notepad.exe", L"\\\\localhost\\pipe\\ne-test-icon.ico");
+    MakeShortcut(local, L"C:\\Windows\\notepad.exe", nullptr, L"--app=https://example.com/a?b=c");
+
+    const HWND hwnd = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    IconLoader loader;
+    loader.Start(hwnd);
+    auto icon = [&](const std::wstring& path) {
+        loader.Request({path, L"k"});
+        for (const ULONGLONG end = GetTickCount64() + 10000; GetTickCount64() < end; Sleep(10)) {
+            MSG msg{};
+            if (PeekMessageW(&msg, hwnd, WM_ICON_DONE, WM_ICON_DONE, PM_REMOVE)) {
+                const std::unique_ptr<IconResult> r(reinterpret_cast<IconResult*>(msg.lParam));
+                return r->icon;
+            }
+        }
+        return -2;
+    };
+    {
+        const FakeServer server(L"ne-test-icon.ico");
+        CHECK(icon(remote) == -1 && !server.Contacted(), L"shortcut with its icon on a server: generic icon, server not contacted");
+    }
+    CHECK(icon(local) >= 0, L"local shortcut: own icon");
+    {
+        const FakeServer server(L"ne-test-icon.ico");
+        SHFILEINFOW sfi{};
+        SHGetFileInfoW(remote.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+        // Depends on Windows (file sharing service): not a failure.
+        wprintf(server.Contacted() ? L"  (without the check, Windows contacts the server)\n" : L"  NOTE: Windows does not contact the server here, even without the check\n");
+    }
+    loader.Stop();
+    DestroyWindow(hwnd);
+
+    MakeShortcut(JoinPath(dir, L"target.lnk"), L"\\\\localhost\\pipe\\x.exe", nullptr);
+    CHECK(IconMayContactServer(JoinPath(dir, L"target.lnk")), L"target on a server");
+    const std::string url = "[InternetShortcut]\r\nURL=https://example.com/a\r\nIconFile=";
+    const std::pair<std::string, bool> contents[] = {
+        {url + "C:\\icons\\a.ico", false}, {url + "C:\\Sync\\a.ico", false}, {url + "\\\\server\\a.ico", true},
+        {url + "//server/a.ico", true},    {url + "\\/server\\a.ico", true}, {url + "file://server/a.ico", true},
+        {url + "\\??\\UNC\\server\\a.ico", true}, {url + "HTTP://example.com/a.ico", false},
+        {url + "C:\\a.ico\r\n[InternetShortcut.W]\r\nIconFile=+AFwAXA-server+AFw-a.ico", true},
+        {std::string((1 << 20) + 1, 'x'), true}, {"", false}};
+    bool ok = true;
+    const std::wstring file = JoinPath(dir, L"test.url");
+    for (const auto& [content, expected] : contents) {
+        WriteBytes(file, content);
+        ok = ok && IconMayContactServer(file) == expected;
+        WriteBytes(file, Utf16(content));
+        ok = ok && IconMayContactServer(file) == expected;
+        WriteBytes(file, "x" + Utf16(content));  // characters at odd positions
+        ok = ok && IconMayContactServer(file) == expected;
+        if (!ok) {
+            wprintf(L"  wrong answer for: %hs\n", content.substr(0, 100).c_str());
+            break;
+        }
+    }
+    CHECK(ok, L".url: servers found, in every form and encoding");
+    WriteBytes(JoinPath(dir, L"desktop.ini"), "[ViewState]\r\nLogo=\\\\server\\a.jpg\r\n");
+    WriteBytes(JoinPath(dir, L"notes.txt"), "\\\\server\\a.jpg");
+    CHECK(IconMayContactServer(JoinPath(dir, L"desktop.ini")) && !IconMayContactServer(JoinPath(dir, L"notes.txt")), L"desktop.ini checked, other types not concerned");
+    WriteBytes(local + L":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+    CHECK(IconMayContactServer(local), L"shortcut from the Internet: always the generic icon");
+    if (SUCCEEDED(co)) {
+        CoUninitialize();
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     setlocale(LC_ALL, ".UTF8");
     SetConsoleOutputCP(CP_UTF8);
@@ -298,6 +416,7 @@ int wmain(int argc, wchar_t** argv) {
     TestSearch(base);
     TestDates();
     TestIcons(base);
+    TestIconServers(base);
     wprintf(L"\n%s (%d failure(s))\n", g_fail ? L"FAILED" : L"PASSED", g_fail);
     OleUninitialize();
     return g_fail ? 1 : 0;

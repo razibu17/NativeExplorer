@@ -1,12 +1,12 @@
 #include "MenuHost.h"
 
+#include "HelperProcess.h"
 #include "Theme.h"
 
 #include <process.h>
 
 namespace {
 
-constexpr DWORD kMaxMessage = 64u << 20;
 constexpr std::uint32_t kMaxPaths = 200000;
 constexpr int kMaxDepth = 4;  // submenus of our own entries
 
@@ -16,130 +16,31 @@ constexpr DWORD kMsgShown = 2;
 constexpr DWORD kMsgResult = 3;
 constexpr DWORD kMsgRequest = 4;  // the only one sent to the helper
 
-// --- Wire format ------------------------------------------------------------------------------
+// --- Wire format of our own menu entries ---------------------------------------------------------
 
-class Writer {
-public:
-    void U32(std::uint32_t v) { Raw(&v, sizeof(v)); }
-    void U64(std::uint64_t v) { Raw(&v, sizeof(v)); }
-    void Text(const std::wstring& s) {
-        U32(static_cast<std::uint32_t>(s.size()));
-        Raw(s.data(), s.size() * sizeof(wchar_t));
+void WriteExtras(WireWriter& out, const std::vector<ContextMenuExtra>& extras) {
+    out.U32(static_cast<std::uint32_t>(extras.size()));
+    for (const auto& e : extras) {
+        out.U32(e.id);
+        out.U32(e.heading ? 1 : 0);
+        out.Text(e.text);
+        WriteExtras(out, e.children);
     }
-    void Extras(const std::vector<ContextMenuExtra>& extras) {
-        U32(static_cast<std::uint32_t>(extras.size()));
-        for (const auto& e : extras) {
-            U32(e.id);
-            U32(e.heading ? 1 : 0);
-            Text(e.text);
-            Extras(e.children);
-        }
-    }
-    std::vector<BYTE> bytes;
-
-private:
-    void Raw(const void* p, size_t n) {
-        const auto* b = static_cast<const BYTE*>(p);
-        bytes.insert(bytes.end(), b, b + n);
-    }
-};
-
-class Reader {
-public:
-    explicit Reader(const std::vector<BYTE>& bytes) : bytes_(bytes) {}
-    bool U32(std::uint32_t* v) { return Raw(v, sizeof(*v)); }
-    bool U64(std::uint64_t* v) { return Raw(v, sizeof(*v)); }
-    bool Flag(bool* v) {
-        std::uint32_t n = 0;
-        if (!U32(&n) || n > 1) {
-            return false;
-        }
-        *v = n == 1;
-        return true;
-    }
-    bool Text(std::wstring* s) {
-        std::uint32_t n = 0;
-        if (!U32(&n) || n > (bytes_.size() - at_) / sizeof(wchar_t)) {
-            return false;
-        }
-        s->resize(n);
-        return Raw(s->data(), n * sizeof(wchar_t));
-    }
-    bool Extras(std::vector<ContextMenuExtra>* extras, int depth) {
-        std::uint32_t n = 0;
-        if (!U32(&n) || n > 1000 || (n > 0 && depth >= kMaxDepth)) {
-            return false;
-        }
-        for (std::uint32_t i = 0; i < n; ++i) {
-            ContextMenuExtra e;
-            if (!U32(&e.id) || !Flag(&e.heading) || !Text(&e.text) || !Extras(&e.children, depth + 1)) {
-                return false;
-            }
-            extras->push_back(std::move(e));
-        }
-        return true;
-    }
-    bool AtEnd() const { return at_ == bytes_.size(); }
-
-private:
-    bool Raw(void* p, size_t n) {
-        if (n > bytes_.size() - at_) {
-            return false;
-        }
-        if (n > 0) {
-            memcpy(p, bytes_.data() + at_, n);
-        }
-        at_ += n;
-        return true;
-    }
-    const std::vector<BYTE>& bytes_;
-    size_t at_ = 0;
-};
-
-// --- Pipes --------------------------------------------------------------------------------------
-
-bool ReadAll(HANDLE pipe, void* p, DWORD n) {
-    auto* b = static_cast<BYTE*>(p);
-    while (n > 0) {
-        DWORD got = 0;
-        if (!ReadFile(pipe, b, n, &got, nullptr) || got == 0) {
-            return false;
-        }
-        b += got;
-        n -= got;
-    }
-    return true;
 }
 
-bool WriteAll(HANDLE pipe, const void* p, DWORD n) {
-    const auto* b = static_cast<const BYTE*>(p);
-    while (n > 0) {
-        DWORD put = 0;
-        if (!WriteFile(pipe, b, n, &put, nullptr) || put == 0) {
-            return false;
-        }
-        b += put;
-        n -= put;
-    }
-    return true;
-}
-
-bool SendMsg(HANDLE pipe, DWORD type, const std::vector<BYTE>& data = {}) {
-    if (data.size() > kMaxMessage) {
+bool ReadExtras(WireReader& in, std::vector<ContextMenuExtra>* extras, int depth) {
+    std::uint32_t n = 0;
+    if (!in.U32(&n) || n > 1000 || (n > 0 && depth >= kMaxDepth)) {
         return false;
     }
-    const DWORD head[2] = {type, static_cast<DWORD>(data.size())};
-    return WriteAll(pipe, head, sizeof(head)) && WriteAll(pipe, data.data(), head[1]);
-}
-
-bool ReceiveMsg(HANDLE pipe, DWORD* type, std::vector<BYTE>* data) {
-    DWORD head[2]{};
-    if (!ReadAll(pipe, head, sizeof(head)) || head[1] > kMaxMessage) {
-        return false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        ContextMenuExtra e;
+        if (!in.U32(&e.id) || !in.Flag(&e.heading) || !in.Text(&e.text) || !ReadExtras(in, &e.children, depth + 1)) {
+            return false;
+        }
+        extras->push_back(std::move(e));
     }
-    *type = head[0];
-    data->resize(head[1]);
-    return ReadAll(pipe, data->data(), head[1]);
+    return true;
 }
 
 // --- Helper process -------------------------------------------------------------------------------
@@ -196,7 +97,7 @@ void ShowRequestedMenu(const MenuRequest& request) {
     hooks.extended = request.extended;
     hooks.beforeShow = [] {
         SetForegroundWindow(g_host.hwnd);
-        if (!SendMsg(g_host.out, kMsgShown)) {
+        if (!SendHelperMessage(g_host.out, kMsgShown)) {
             return false;  // the application is gone
         }
 #ifdef _DEBUG
@@ -208,7 +109,7 @@ void ShowRequestedMenu(const MenuRequest& request) {
         if (!result.invoked) {
             GiveFocusBack(app);
         }
-        SendMsg(g_host.out, kMsgResult, EncodeMenuResult(result));
+        SendHelperMessage(g_host.out, kMsgResult, EncodeMenuResult(result));
         if (result.invoked) {
             TestPoint(L"crash-run");
         }
@@ -255,7 +156,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_host.busy = true;
         ShowRequestedMenu(*request);
         g_host.busy = false;
-        SendMsg(g_host.out, kMsgReady);
+        SendHelperMessage(g_host.out, kMsgReady);
         return 0;
     }
     case WM_HOST_WARM_UP:
@@ -287,7 +188,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 unsigned __stdcall ReadRequests(void*) {
     DWORD type = 0;
     std::vector<BYTE> data;
-    while (ReceiveMsg(g_host.in, &type, &data)) {
+    while (ReceiveHelperMessage(g_host.in, &type, &data)) {
         auto request = std::make_unique<MenuRequest>();
         if (type != kMsgRequest || !DecodeMenuRequest(data, request.get())) {
             break;
@@ -300,15 +201,10 @@ unsigned __stdcall ReadRequests(void*) {
     return 0;
 }
 
-HANDLE PipeFromArg(const wchar_t* arg) {
-    const HANDLE h = reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(_wcstoui64(arg, nullptr, 16)));
-    return h && GetFileType(h) == FILE_TYPE_PIPE ? h : nullptr;
-}
-
 }  // namespace
 
 std::vector<BYTE> EncodeMenuRequest(const MenuRequest& r) {
-    Writer w;
+    WireWriter w;
     w.U32(static_cast<std::uint32_t>(r.pt.x));
     w.U32(static_cast<std::uint32_t>(r.pt.y));
     w.U32(r.background);
@@ -320,12 +216,12 @@ std::vector<BYTE> EncodeMenuRequest(const MenuRequest& r) {
     for (const auto& p : r.paths) {
         w.Text(p);
     }
-    w.Extras(r.extras);
+    WriteExtras(w, r.extras);
     return std::move(w.bytes);
 }
 
 bool DecodeMenuRequest(const std::vector<BYTE>& bytes, MenuRequest* r) {
-    Reader in(bytes);
+    WireReader in(bytes);
     std::uint32_t x = 0;
     std::uint32_t y = 0;
     std::uint32_t count = 0;
@@ -341,11 +237,11 @@ bool DecodeMenuRequest(const std::vector<BYTE>& bytes, MenuRequest* r) {
         }
         r->paths.push_back(std::move(path));
     }
-    return in.Extras(&r->extras, 0) && in.AtEnd();
+    return ReadExtras(in, &r->extras, 0) && in.AtEnd();
 }
 
 std::vector<BYTE> EncodeMenuResult(const ContextMenuResult& r) {
-    Writer w;
+    WireWriter w;
     w.U32(r.invoked);
     w.U32(r.shift);
     w.U32(r.extraCommand);
@@ -354,7 +250,7 @@ std::vector<BYTE> EncodeMenuResult(const ContextMenuResult& r) {
 }
 
 bool DecodeMenuResult(const std::vector<BYTE>& bytes, ContextMenuResult* r) {
-    Reader in(bytes);
+    WireReader in(bytes);
     return in.Flag(&r->invoked) && in.Flag(&r->shift) && in.U32(&r->extraCommand) && in.Text(&r->verb) && in.AtEnd();
 }
 
@@ -362,8 +258,8 @@ int RunMenuHost(HINSTANCE instance, int argc, LPWSTR* argv) {
     if (argc != 4) {
         return 1;
     }
-    g_host.in = PipeFromArg(argv[2]);
-    g_host.out = PipeFromArg(argv[3]);
+    g_host.in = HandleFromArg(argv[2], FILE_TYPE_PIPE);
+    g_host.out = HandleFromArg(argv[3], FILE_TYPE_PIPE);
     if (!g_host.in || !g_host.out) {
         return 1;
     }
@@ -395,7 +291,7 @@ int RunMenuHost(HINSTANCE instance, int argc, LPWSTR* argv) {
     }
     SetLayeredWindowAttributes(g_host.hwnd, 0, 0, LWA_ALPHA);  // fully transparent
     const uintptr_t reader = _beginthreadex(nullptr, 0, ReadRequests, nullptr, 0, nullptr);
-    if (!reader || !SendMsg(g_host.out, kMsgReady)) {
+    if (!reader || !SendHelperMessage(g_host.out, kMsgReady)) {
         return 1;
     }
     CloseHandle(reinterpret_cast<HANDLE>(reader));
@@ -458,7 +354,7 @@ unsigned __stdcall MenuHost::Talk(void* p) {
     while (!link.abandoned) {
         DWORD type = 0;
         std::vector<BYTE> data;
-        if (!ReceiveMsg(link.fromHost, &type, &data)) {
+        if (!ReceiveHelperMessage(link.fromHost, &type, &data)) {
             break;
         }
         post(type, std::move(data));
@@ -472,7 +368,7 @@ unsigned __stdcall MenuHost::Talk(void* p) {
         AcquireSRWLockExclusive(&link.lock);
         const std::vector<BYTE> request = std::move(link.request);
         ReleaseSRWLockExclusive(&link.lock);
-        if (!SendMsg(link.toHost, kMsgRequest, request)) {
+        if (!SendHelperMessage(link.toHost, kMsgRequest, request)) {
             break;
         }
     }
@@ -487,9 +383,8 @@ MenuHost::~MenuHost() {
 }
 
 bool MenuHost::Launch(HWND notify) {
-    wchar_t exe[MAX_PATH * 4]{};
-    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    if (n == 0 || n >= std::size(exe)) {
+    const std::wstring exe = ProgramPath();
+    if (exe.empty()) {
         return false;
     }
     auto link = std::make_shared<Link>();
@@ -508,33 +403,9 @@ bool MenuHost::Launch(HWND notify) {
     SetHandleInformation(hostIn, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     SetHandleInformation(hostOut, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 
-    // Only these two handles are inherited, whatever else is inheritable in this process.
-    HANDLE inherited[2] = {hostIn, hostOut};
-    SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    std::vector<BYTE> buffer(size);
-    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
-    bool ok = false;
     PROCESS_INFORMATION pi{};
-    if (InitializeProcThreadAttributeList(attributes, 1, 0, &size)) {
-        if (UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited),
-                                      nullptr, nullptr)) {
-            STARTUPINFOEXW si{};
-            si.StartupInfo.cb = sizeof(si);
-            si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
-            si.lpAttributeList = attributes;
-            wchar_t args[80]{};
-            swprintf_s(args, L"%s %llx %llx", kMenuHostArg, static_cast<unsigned long long>(reinterpret_cast<UINT_PTR>(hostIn)),
-                       static_cast<unsigned long long>(reinterpret_cast<UINT_PTR>(hostOut)));
-            std::wstring command = L"\"" + std::wstring(exe) + L"\" " + args;
-            // Started in the Windows folder, so that it does not keep the current folder in use.
-            wchar_t windows[MAX_PATH]{};
-            GetWindowsDirectoryW(windows, MAX_PATH);
-            ok = CreateProcessW(exe, command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                                windows, &si.StartupInfo, &pi) != FALSE;
-        }
-        DeleteProcThreadAttributeList(attributes);
-    }
+    const std::wstring args = std::wstring(kMenuHostArg) + L" " + HandleArg(hostIn) + L" " + HandleArg(hostOut);
+    const bool ok = StartHelper(exe, args, {hostIn, hostOut}, {}, 0, &pi);
     CloseHandle(hostIn);
     CloseHandle(hostOut);
     if (!ok) {

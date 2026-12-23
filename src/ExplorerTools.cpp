@@ -42,6 +42,12 @@ bool SameFolder(const std::vector<std::wstring>& paths) {
                        [&](const std::wstring& p) { return EqualsPath(ParentPath(p), ParentPath(paths[0])); });
 }
 
+// Neither 7-Zip nor WinRAR takes part in the job.
+bool WithoutPrograms(const ArcJobRequest& r) {
+    return r.tool == ArcTool::BuiltIn && (r.kind == ArcJobKind::Extract || r.kind == ArcJobKind::Open) &&
+           std::none_of(r.archives.begin(), r.archives.end(), NeedsSevenZip);
+}
+
 // Name of a new archive: the only item, or the folder that holds the items.
 std::wstring NewArchiveName(const std::vector<std::wstring>& paths, bool onlyIsDir, const std::wstring& folder) {
     std::wstring name = paths.size() != 1 ? FileNameOf(folder) : onlyIsDir ? FileNameOf(paths[0]) : ArchiveStem(FileNameOf(paths[0]));
@@ -219,6 +225,9 @@ ContextMenuExtra ExplorerWindow::ArchiveMenu(int paneIndex) const {
     const auto files = SelectedFiles(paneIndex);
     const bool archives =
         files.size() == paths.size() && std::all_of(files.begin(), files.end(), [](const auto& f) { return IsArchiveName(f); });
+    const bool sevenZip = !tools.sevenZipDll.empty();
+    const bool readable = archives && (sevenZip || std::none_of(files.begin(), files.end(), NeedsSevenZip));
+    const bool forPrograms = archives && std::all_of(files.begin(), files.end(), NeedsSevenZip);
     const std::wstring extractTo = paths.size() > 1 ? std::wstring(T(S::ArcExtractEach))
                                                     : Fmt(S::ArcExtractToFmt, MenuText(ArchiveStem(FileNameOf(paths[0]))).c_str());
     const std::wstring name = NewArchiveName(paths, files.empty(), t.path);
@@ -233,22 +242,24 @@ ContextMenuExtra ExplorerWindow::ArchiveMenu(int paneIndex) const {
         }
         out.push_back({0, title, {}, true});
     };
-    if (!tools.sevenZipDll.empty()) {
-        if (archives) {
-            out.push_back({ArcId(ArcTool::BuiltIn, kHere), T(S::ArcExtractHere)});
-            out.push_back({ArcId(ArcTool::BuiltIn, kOwnFolder), extractTo});
-            if (dual_) {
-                out.push_back({ArcId(ArcTool::BuiltIn, kOtherPane), T(S::ArcExtractPane)});
-            }
-            out.push_back({ArcId(ArcTool::BuiltIn, kChoose), T(S::ArcExtractChoose)});
+    if (readable) {
+        out.push_back({ArcId(ArcTool::BuiltIn, kHere), T(S::ArcExtractHere)});
+        out.push_back({ArcId(ArcTool::BuiltIn, kOwnFolder), extractTo});
+        if (dual_) {
+            out.push_back({ArcId(ArcTool::BuiltIn, kOtherPane), T(S::ArcExtractPane)});
+        }
+        out.push_back({ArcId(ArcTool::BuiltIn, kChoose), T(S::ArcExtractChoose)});
+    }
+    if (sevenZip) {
+        if (readable) {
             out.push_back({0, L""});
         }
         compress(ArcTool::BuiltIn, kZip, L".zip");
         compress(ArcTool::BuiltIn, kSecond, L".7z");
     }
-    if (!tools.sevenZipGui.empty() && (archives || unique)) {
+    if (!tools.sevenZipGui.empty() && (forPrograms || unique)) {
         group(L"7-Zip");
-        if (archives) {
+        if (forPrograms) {
             out.push_back({ArcId(ArcTool::SevenZip, kHere), T(S::ArcExtractHere)});
             out.push_back({ArcId(ArcTool::SevenZip, kOwnFolder), extractTo});
         }
@@ -256,9 +267,9 @@ ContextMenuExtra ExplorerWindow::ArchiveMenu(int paneIndex) const {
             out.push_back({ArcId(ArcTool::SevenZip, kDialog), T(S::ArcDialog7Zip)});
         }
     }
-    if (!tools.winRar.empty() && (archives || unique)) {
+    if (!tools.winRar.empty() && (forPrograms || unique)) {
         group(L"WinRAR");
-        if (archives) {
+        if (forPrograms) {
             out.push_back({ArcId(ArcTool::WinRar, kHere), T(S::ArcExtractHere)});
             out.push_back({ArcId(ArcTool::WinRar, kOwnFolder), extractTo});
         }
@@ -394,7 +405,7 @@ bool ExplorerWindow::StartArchive(ArcJobRequest request) {
     const std::wstring& program = request.tool == ArcTool::BuiltIn    ? request.programs.sevenZipDll
                                   : request.tool == ArcTool::SevenZip ? request.programs.sevenZipGui
                                                                       : request.programs.winRar;
-    if (program.empty()) {
+    if (program.empty() && !WithoutPrograms(request)) {
         MessageBeep(MB_OK);
         FlashStatus(T(S::ArcNeeds7Zip));
         return false;
@@ -441,7 +452,9 @@ void ExplorerWindow::OnArchiveDone(LPARAM lParam) {
         if (r->request.kind == ArcJobKind::Open && !r->created.empty()) {
             if (IsArchiveName(r->created)) {
                 Navigate(activePane_, r->created, true);
-            } else {
+            } else if (IsHarmlessToOpen(r->created) ||
+                       MessageBoxW(hwnd_, Fmt(S::ArcOpenRiskFmt, FileNameOf(r->created).c_str()).c_str(), L"Native Explorer",
+                                   MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
                 OpenPath(r->created, false);
             }
         }
@@ -449,7 +462,7 @@ void ExplorerWindow::OnArchiveDone(LPARAM lParam) {
     if (!r->message.empty()) {
         MessageBoxW(hwnd_, r->message.c_str(), L"Native Explorer", MB_ICONWARNING | MB_OK);
     }
-    if (!r->cancelled && r->message.empty()) {
+    if (!r->cancelled && r->message.empty() && !WithoutPrograms(r->request)) {
         PostMessageW(hwnd_, WM_ARCHIVER_CHECK, kArchiveUsed, 0);
     }
     if (closeWhenIdle_ && RunningOps() == 0) {

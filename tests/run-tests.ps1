@@ -19,17 +19,17 @@ $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
 # Test programs, built and run at the same time.
 $opt = "/nologo /std:c++20 /EHsc /utf-8 /W3 /Od /MP /DFILEOPS_TEST /I`"$src`""
-$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib propsys.lib windowscodecs.lib"
+$libs = "user32.lib gdi32.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib uuid.lib comctl32.lib uxtheme.lib dwmapi.lib advapi32.lib mpr.lib propsys.lib windowscodecs.lib userenv.lib"
 $programs = [ordered]@{
     FileOpsTest = 'FileOps.cpp', 'RenamePlan.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    ListTest    = 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ListTest    = 'IconLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     ToolsTest   = 'Tools.cpp', 'UpdateCheck.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     SyncTest    = 'FolderSync.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     RenameTest  = 'RenamePlan.cpp', 'FileOps.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    ViewTest    = 'FolderViews.cpp', 'Breadcrumb.cpp', 'PhotoLayout.cpp', 'PictureLoader.cpp', 'MenuHost.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ViewTest    = 'FolderViews.cpp', 'Breadcrumb.cpp', 'PhotoLayout.cpp', 'PictureLoader.cpp', 'MenuHost.cpp', 'HelperProcess.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     AnimationTest = 'Animation.cpp', 'VideoSource.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     VideoTest   = 'VideoPlayer.cpp', 'SilentVideo.cpp', 'VideoSource.cpp', 'Animation.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    ArchiveTest = 'Archive.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ArchiveTest = 'Archive.cpp', 'RpaArchive.cpp', 'ArchiveHost.cpp', 'SevenZipReader.cpp', 'HelperProcess.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
 }
 # For ViewTest: a picture taken with the camera held upright (EXIF orientation 6).
 Add-Type -AssemblyName System.Drawing
@@ -61,7 +61,9 @@ $builds = foreach ($name in $programs.Keys) {
             "$zipInc /I`"$bit7z\include\bit7z`" /I`"$bit7z\src`" `"$bit7z\src\*.cpp`" `"$bit7z\src\internal\*.cpp`" /Fo`"$obj\bit7z\\`"`r`n" +
             "@lib /nologo /out:`"$lib`" `"$obj\bit7z\*.obj`"`r`n" }
         $extra = "/DBIT7Z_USE_NATIVE_STRING $zipInc"
-        $extraLibs = "`"$lib`""
+        # DLLs loaded on demand, as in the application: some of them cannot start in the sandbox of the reader.
+        $delayed = ('comctl32', 'dwmapi', 'uxtheme', 'mpr', 'bcrypt', 'winhttp', 'version', 'propsys', 'userenv', 'windowscodecs', 'ws2_32' | ForEach-Object { "/DELAYLOAD:$_.dll" }) -join ' '
+        $extraLibs = "`"$lib`" delayimp.lib $delayed /IGNORE:4199"
     }
     $cmdFile = Join-Path $obj 'build.cmd'  # UTF-8 without BOM: the paths may contain any character
     [IO.File]::WriteAllText($cmdFile, "@chcp 65001 >nul`r`n@call `"$vcvars`" >nul 2>&1`r`n$before@cl $opt $extra $files /Fo`"$obj\\`" /Fe`"$exe`" /link $libs $extraLibs`r`n")
@@ -84,11 +86,15 @@ if ($OtherVolume) {
 $runs = foreach ($name in $programs.Keys) {
     $work = Join-Path $out "run-$name-$id"
     New-Item -ItemType Directory $work | Out-Null
+    # Current folder of the test: never the one this script is started from, which may hold files of the user.
+    $current = Join-Path $out "cwd-$name-$id"
+    New-Item -ItemType Directory $current | Out-Null
+    Set-Content (Join-Path $current 'keep.txt') 'keep'
     $log = Join-Path $out "$name.log"
     $argList = "`"$work`"" + $(if ($other -and $name -eq 'FileOpsTest') { " `"$other`"" })
-    $p = Start-Process (Join-Path $out "$name.exe") -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $log
+    $p = Start-Process (Join-Path $out "$name.exe") -ArgumentList $argList -WorkingDirectory $current -PassThru -NoNewWindow -RedirectStandardOutput $log
     $null = $p.Handle  # keeps ExitCode readable
-    [pscustomobject]@{ Name = $name; Work = $work; Log = $log; Process = $p }
+    [pscustomobject]@{ Name = $name; Work = $work; Current = $current; Log = $log; Process = $p }
 }
 $code = 0
 try {
@@ -96,10 +102,11 @@ try {
         $r.Process.WaitForExit()
         "=== $($r.Name)"
         Get-Content $r.Log -Encoding UTF8
+        if (-not (Test-Path (Join-Path $r.Current 'keep.txt'))) { $code = 1; "$($r.Name): deleted files of the current folder" }
         if ($r.Process.ExitCode -ne 0) { $code = 1; "$($r.Name): exit code $($r.Process.ExitCode)" }
     }
 } finally {
-    foreach ($r in $runs) { Remove-Item $r.Work -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($r in $runs) { Remove-Item $r.Work, $r.Current -Recurse -Force -ErrorAction SilentlyContinue }
     if ($other) { Remove-Item $other -Recurse -Force -ErrorAction SilentlyContinue }
 }
 exit $code

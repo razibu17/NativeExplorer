@@ -40,6 +40,8 @@ bool FolderThumbAllowed(const std::wstring& dir) {
             continue;
         } else if (IsCommonImage(fd.cFileName)) {
             picture = true;
+        } else if (IconMayContactServer(JoinPath(dir, fd.cFileName))) {
+            allowed = false;  // desktop.ini can name the picture of the folder
         } else if (++checks > kMaxZoneChecks || IsFromInternetZone(JoinPath(dir, fd.cFileName))) {
             allowed = false;
         }
@@ -154,7 +156,8 @@ HBITMAP ComposeCell(HBITMAP src, int size, bool natural) {
 HBITMAP MakeThumbnail(const ThumbRequest& r) {
     // Same policy as the preview pane: for a file from the Internet, only common
     // image formats may be parsed (no PDF, Office documents, etc.).
-    if (r.isDir ? !FolderThumbAllowed(r.path) : IsFromInternetZone(r.path) && !IsCommonImage(r.path)) {
+    if (r.isDir ? !FolderThumbAllowed(r.path)
+                : IconMayContactServer(r.path) || (IsFromInternetZone(r.path) && !IsCommonImage(r.path))) {
         return nullptr;
     }
     ComPtr<IShellItemImageFactory> factory;

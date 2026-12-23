@@ -1,4 +1,5 @@
 #include "ExplorerWindow.h"
+#include "ArchiveHost.h"
 #include "Dialogs.h"
 #include "MenuHost.h"
 #include "Theme.h"
@@ -93,11 +94,15 @@ bool AllowAcceleratorInEdit(const MSG& msg) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HardenProcess();
-    // Hidden mode: helper process that shows the Windows context menu for another instance.
+    // Hidden modes: helper process that shows the Windows context menu for another instance, and sandboxed
+    // reader of archives.
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         if (argc > 1 && wcscmp(argv[1], kMenuHostArg) == 0) {
             return RunMenuHost(instance, argc, argv);
+        }
+        if (argc > 1 && wcscmp(argv[1], kArchiveHostArg) == 0) {
+            return RunArchiveHost(argc, argv);
         }
         LocalFree(argv);
     }

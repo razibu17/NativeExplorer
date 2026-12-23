@@ -1,10 +1,10 @@
 #include "Archive.h"
 
+#include "ArchiveHost.h"
 #include "FileOps.h"
 #include "ShellOps.h"
 #include "Tools.h"
 
-#include <bit7z/bitarchivereader.hpp>
 #include <bit7z/bitarchivewriter.hpp>
 #include <bit7z/biterror.hpp>
 #include <bit7z/bitexception.hpp>
@@ -26,29 +26,6 @@ bool EndsWith(const std::wstring& lower, const wchar_t* end) {
     return lower.size() > n && lower.compare(lower.size() - n, n, end) == 0;
 }
 
-bool IsTarGz(const std::wstring& name) {
-    const std::wstring s = LowerText(name);
-    return EndsWith(s, L".tar.gz") || EndsWith(s, L".tgz");
-}
-
-// Formats to try, in order.
-std::vector<const bit7z::BitInFormat*> FormatsOf(const std::wstring& name) {
-    const std::wstring s = LowerText(name);
-    if (EndsWith(s, L".zip")) {
-        return {&bit7z::BitFormat::Zip};
-    }
-    if (EndsWith(s, L".7z")) {
-        return {&bit7z::BitFormat::SevenZip};
-    }
-    if (EndsWith(s, L".rar")) {
-        return {&bit7z::BitFormat::Rar5, &bit7z::BitFormat::Rar};
-    }
-    if (EndsWith(s, L".tar")) {
-        return {&bit7z::BitFormat::Tar};
-    }
-    return {&bit7z::BitFormat::GZip};
-}
-
 ArcError FromException(const bit7z::BitException& e, const ArcProgress& progress) {
     ArcError r;
     if (!e.failedFiles().empty()) {
@@ -57,18 +34,6 @@ ArcError FromException(const bit7z::BitException& e, const ArcProgress& progress
     if (progress.cancel) {
         r.status = ArcStatus::Cancelled;
         return r;
-    }
-    using Source = bit7z::BitFailureSource;
-    if (e.code() == Source::WrongPassword) {
-        r.status = ArcStatus::Password;
-        return r;
-    }
-    for (Source s : {Source::CRCError, Source::DataAfterEnd, Source::DataError, Source::InvalidArchive,
-                     Source::FormatDetectionError, Source::HeadersError, Source::UnavailableData, Source::UnexpectedEnd}) {
-        if (e.code() == s) {
-            r.status = ArcStatus::Damaged;
-            return r;
-        }
     }
     r.status = ArcStatus::Failed;
     const HRESULT hr = e.hresultCode();
@@ -102,80 +67,240 @@ void Connect(Handler& h, ArcProgress& progress) {
     });
 }
 
-// Folder removed with everything in it at the end of the scope.
-struct TempDir {
-    std::wstring path;
-    ~TempDir() {
-        if (!path.empty()) {
-            RemoveTree(path);
-        }
-    }
-};
-
-// An open archive. For .tar.gz, the .tar is first unpacked into a temporary folder.
-struct OpenArchive {
-    TempDir temp;  // destroyed last, once the reader has closed the file
-    std::unique_ptr<bit7z::Bit7zLibrary> lib;
-    std::unique_ptr<bit7z::BitArchiveReader> reader;
-};
-
-void OpenWith(OpenArchive& a, const std::wstring& file, const std::wstring& name, const std::wstring& password) {
-    const auto formats = FormatsOf(name);
-    for (size_t i = 0; i < formats.size(); ++i) {
-        try {
-            a.reader = std::make_unique<bit7z::BitArchiveReader>(*a.lib, file, bit7z::ArchiveStartOffset::FileStart,
-                                                                 *formats[i], password);
-            return;
-        } catch (const bit7z::BitException& e) {
-            if (i + 1 == formats.size() || e.code() == bit7z::BitFailureSource::WrongPassword) {
-                throw;
-            }
-        }
-    }
-}
-
-ArcError Open(OpenArchive& a, const std::wstring& dll, const std::wstring& archive, const std::wstring& password,
-              ArcProgress& progress) {
-    if (dll.empty()) {
-        return {ArcStatus::NoEngine, 0, {}};
-    }
-    if (GetFileAttributesW(archive.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return {ArcStatus::Failed, GetLastError(), archive};
-    }
-    try {
-        a.lib = std::make_unique<bit7z::Bit7zLibrary>(dll);
-    } catch (const std::exception&) {
-        return {ArcStatus::NoEngine, 0, {}};
-    }
-    const std::wstring name = FileNameOf(archive);
-    ArcError e = Guarded(progress, [&] { OpenWith(a, archive, name, password); });
-    if (!e.Ok() || !IsTarGz(name)) {
-        return e;
-    }
-    a.temp.path = NewArchiveTempDir();
-    if (a.temp.path.empty()) {
-        return {ArcStatus::Failed, ERROR_CANNOT_MAKE, {}};
-    }
-    return Guarded(progress, [&] {
-        Connect(*a.reader, progress);
-        a.reader->extractTo(a.temp.path, bit7z::RenameCallback([](const bit7z::BitArchiveItem& item) {
-                                return item.isDir() ? std::wstring() : std::wstring(L"inner.tar");
-                            }));
-        a.reader.reset();
-        OpenWith(a, JoinPath(a.temp.path, L"inner.tar"), L"inner.tar", {});
-    });
-}
-
 // Safe path of an entry. A plain .gz may store no name, or an unusable one: the archive's name is used.
-bool EntryPath(const bit7z::BitArchiveItem& item, const std::wstring& archive, std::wstring* path) {
-    if (SafeEntryPath(item.path(), path)) {
+bool EntryPath(const RawEntry& entry, const std::wstring& archive, std::wstring* path) {
+    if (SafeEntryPath(entry.path, path)) {
         return true;
     }
-    if (EndsWith(LowerText(archive), L".gz") && !IsTarGz(archive)) {
+    if (ArchiveKindOf(FileNameOf(archive)) == ArchiveKind::GZip) {
         *path = ArchiveStem(FileNameOf(archive));
         return true;
     }
     return false;
+}
+
+// Which entries an extraction concerns: those below base, and among them the items with everything below them.
+class Selection {
+public:
+    Selection(const std::vector<std::wstring>& items, const std::wstring& base)
+        : prefix_(base.empty() ? std::wstring() : LowerText(base) + L"\\") {
+        for (const auto& i : items) {
+            wanted_.insert(LowerText(i));
+        }
+    }
+    size_t PrefixSize() const { return prefix_.size(); }
+    bool Has(const std::wstring& lower) const {
+        if (lower.size() <= prefix_.size() || lower.compare(0, prefix_.size(), prefix_) != 0) {
+            return false;
+        }
+        if (wanted_.empty()) {
+            return true;
+        }
+        for (size_t end = lower.size(); end != std::wstring::npos && end > 0; end = lower.rfind(L'\\', end - 1)) {
+            if (wanted_.count(lower.substr(0, end))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    std::wstring prefix_;
+    std::unordered_set<std::wstring> wanted_;
+};
+
+// --- Extracted files ---------------------------------------------------------------------------
+
+constexpr DWORD kKeptAttributes = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+
+FILETIME FileTimeOf(std::uint64_t t) {
+    return {static_cast<DWORD>(t), static_cast<DWORD>(t >> 32)};
+}
+
+struct ChosenEntry {
+    std::uint32_t index = 0;
+    std::wstring path;  // relative to the destination
+};
+struct ChosenEntries {
+    std::vector<ChosenEntry> files;
+    std::vector<ChosenEntry> folders;  // those that the archive stores
+    std::uint64_t size = 0;
+};
+
+ChosenEntries Choose(const std::vector<RawEntry>& entries, const std::wstring& archive, const Selection& selection,
+                     size_t* skipped) {
+    ChosenEntries chosen;
+    std::unordered_set<std::wstring> files;
+    std::unordered_set<std::wstring> folders;
+    for (size_t n = 0; n < entries.size(); ++n) {
+        const RawEntry& entry = entries[n];
+        std::wstring path;
+        if (!EntryPath(entry, archive, &path)) {
+            ++*skipped;
+            continue;
+        }
+        const std::wstring lower = LowerText(path);
+        if (!selection.Has(lower)) {
+            continue;
+        }
+        // Left out: links, the same file twice, and a name used both for a file and for a folder.
+        bool clash = entry.link || files.count(lower) || (!entry.isDir && folders.count(lower));
+        for (size_t i = lower.find(L'\\'); i != std::wstring::npos && !clash; i = lower.find(L'\\', i + 1)) {
+            clash = files.count(lower.substr(0, i)) != 0;
+        }
+        if (clash) {
+            ++*skipped;
+            continue;
+        }
+        for (size_t i = lower.find(L'\\'); i != std::wstring::npos; i = lower.find(L'\\', i + 1)) {
+            folders.insert(lower.substr(0, i));
+        }
+        (entry.isDir ? folders : files).insert(lower);
+        (entry.isDir ? chosen.folders : chosen.files)
+            .push_back({static_cast<std::uint32_t>(n), path.substr(selection.PrefixSize())});
+        if (!entry.isDir && entry.sizeKnown) {
+            chosen.size = entry.size > ~0ull - chosen.size ? ~0ull : chosen.size + entry.size;
+        }
+    }
+    return chosen;
+}
+
+// Creates the extracted files and folders, in a folder that only holds them.
+class ExtractionWriter {
+public:
+    explicit ExtractionWriter(const std::wstring& destDir) : destDir_(destDir) {}
+    ExtractionWriter(const ExtractionWriter&) = delete;
+    ExtractionWriter& operator=(const ExtractionWriter&) = delete;
+    ~ExtractionWriter() { CloseHandleOnly(); }
+
+    // Creates a folder with those above it.
+    ArcError MakeFolder(const std::wstring& path) {
+        for (size_t i = path.find(L'\\');; i = path.find(L'\\', i + 1)) {
+            const std::wstring folder = path.substr(0, i);
+            if (created_.insert(LowerText(folder)).second && !CreateDirectoryW(JoinPath(destDir_, folder).c_str(), nullptr) &&
+                GetLastError() != ERROR_ALREADY_EXISTS) {
+                return {ArcStatus::Failed, GetLastError(), folder, {}};
+            }
+            if (i == std::wstring::npos) {
+                return {};
+            }
+        }
+    }
+    ArcError BeginFile(const std::wstring& path, const RawEntry& entry) {
+        ArcError e = EndFile();
+        const size_t slash = path.rfind(L'\\');
+        if (e.Ok() && slash != std::wstring::npos) {
+            e = MakeFolder(path.substr(0, slash));
+        }
+        if (!e.Ok()) {
+            return e;
+        }
+        name_ = path;
+        entry_ = &entry;
+        file_ = CreateFileW(JoinPath(destDir_, path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                            nullptr);
+        return file_ == INVALID_HANDLE_VALUE ? Failed() : ArcError{};
+    }
+    ArcError Write(const BYTE* data, DWORD size) {
+        if (size > allowance_) {  // the free space is checked regularly: other programs use it too
+            allowance_ = std::min<std::uint64_t>(DiskBudget(destDir_), 64u << 20);
+            if (size > allowance_) {
+                return {ArcStatus::Failed, ERROR_DISK_FULL, name_, {}};
+            }
+        }
+        allowance_ -= size;
+        DWORD written = 0;
+        return WriteFile(file_, data, size, &written, nullptr) && written == size ? ArcError{} : Failed();
+    }
+    // Date and attributes of the last file.
+    ArcError EndFile() {
+        if (file_ == INVALID_HANDLE_VALUE) {
+            return {};
+        }
+        if (entry_->modified) {
+            const FILETIME time = FileTimeOf(entry_->modified);
+            SetFileTime(file_, nullptr, nullptr, &time);
+        }
+        const bool closed = CloseHandle(file_) != FALSE;
+        file_ = INVALID_HANDLE_VALUE;
+        if (!closed) {
+            return Failed();
+        }
+        if (const DWORD attributes = entry_->attributes & kKeptAttributes) {
+            SetFileAttributesW(JoinPath(destDir_, name_).c_str(), attributes | FILE_ATTRIBUTE_ARCHIVE);
+        }
+        return {};
+    }
+    // Once the content is written, which changes the date of the folder.
+    void FinishFolder(const std::wstring& path, const RawEntry& entry) {
+        const std::wstring full = JoinPath(destDir_, path);
+        if (entry.modified) {
+            const HANDLE h = CreateFileW(full.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                const FILETIME time = FileTimeOf(entry.modified);
+                SetFileTime(h, nullptr, nullptr, &time);
+                CloseHandle(h);
+            }
+        }
+        if (const DWORD attributes = entry.attributes & kKeptAttributes) {
+            SetFileAttributesW(full.c_str(), attributes);
+        }
+    }
+
+private:
+    ArcError Failed() const { return {ArcStatus::Failed, GetLastError(), name_, {}}; }
+    void CloseHandleOnly() {
+        if (file_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(file_);
+        }
+    }
+    std::wstring destDir_;
+    std::unordered_set<std::wstring> created_;
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+    std::wstring name_;
+    const RawEntry* entry_ = nullptr;
+    std::uint64_t allowance_ = 0;
+};
+
+ArcError ExtractChosen(ArchiveHostClient& client, const ChosenEntries& chosen, const std::wstring& destDir,
+                       ArcProgress& progress) {
+    if (chosen.size > DiskBudget(destDir)) {
+        return {ArcStatus::Failed, ERROR_DISK_FULL, {}, {}};
+    }
+    progress.done = 0;
+    progress.total = chosen.size;
+    ExtractionWriter writer(destDir);
+    for (const auto& folder : chosen.folders) {
+        const ArcError e = writer.MakeFolder(folder.path);
+        if (!e.Ok()) {
+            return e;
+        }
+    }
+    std::vector<std::uint32_t> indices;
+    for (const auto& file : chosen.files) {
+        indices.push_back(file.index);
+    }
+    size_t next = 0;  // the client guarantees the order
+    const bool countHere = !client.Type().empty();  // .rpa: nothing is compressed, the reader reports no progress
+    ArchiveHostClient::Sink sink;
+    sink.begin = [&](std::uint32_t index) { return writer.BeginFile(chosen.files[next++].path, client.Entries()[index]); };
+    sink.write = [&](const BYTE* data, DWORD size) {
+        if (countHere) {
+            progress.done += size;
+        }
+        return writer.Write(data, size);
+    };
+    ArcError e = client.Extract(indices, sink);
+    if (e.Ok()) {
+        e = writer.EndFile();
+    }
+    if (e.Ok()) {
+        for (auto it = chosen.folders.rbegin(); it != chosen.folders.rend(); ++it) {
+            writer.FinishFolder(it->path, client.Entries()[it->index]);
+        }
+    }
+    return e;
 }
 
 // --- Cache of lists ----------------------------------------------------------------------------
@@ -215,12 +340,16 @@ constexpr wchar_t kTempSuffix[] = L".archive";
 
 bool IsArchiveName(const std::wstring& name) {
     const std::wstring s = LowerText(name);
-    for (const wchar_t* ext : {L".zip", L".7z", L".rar", L".gz", L".tgz", L".tar"}) {
+    for (const wchar_t* ext : {L".zip", L".7z", L".rar", L".gz", L".tgz", L".tar", L".rpa"}) {
         if (EndsWith(s, ext)) {
             return true;
         }
     }
     return false;
+}
+
+bool NeedsSevenZip(const std::wstring& name) {
+    return !EndsWith(LowerText(name), L".rpa");
 }
 
 std::wstring ArchiveStem(const std::wstring& name) {
@@ -257,6 +386,9 @@ bool SafeEntryPath(const std::wstring& raw, std::wstring* safe) {
     if (raw.empty() || raw[0] == L'\\' || raw[0] == L'/') {
         return false;
     }
+    if (std::any_of(raw.begin(), raw.end(), [](wchar_t c) { return (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069); })) {
+        return false;
+    }
     size_t start = 0;
     while (start < raw.size()) {
         size_t end = raw.find_first_of(L"\\/", start);
@@ -276,6 +408,24 @@ bool SafeEntryPath(const std::wstring& raw, std::wstring* safe) {
     return !safe->empty();
 }
 
+bool IsHarmlessToOpen(const std::wstring& name) {
+    const std::wstring s = LowerText(name);
+    for (const wchar_t* ext :
+         {L".jpg", L".jpeg", L".png", L".gif", L".webp", L".bmp", L".tif", L".tiff", L".ico", L".avif", L".heic", L".jxl",  //
+          L".mp3", L".ogg", L".opus", L".wav", L".flac", L".m4a", L".aac", L".wma",                                         //
+          L".mp4", L".m4v", L".mov", L".avi", L".mkv", L".webm", L".wmv", L".mpg", L".mpeg", L".ogv",                       //
+          L".txt", L".log", L".md", L".csv", L".json", L".srt", L".pdf", L".docx", L".xlsx", L".pptx", L".odt", L".ods"}) {
+        if (EndsWith(s, ext)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::wstring ArchiveTypeText(const std::wstring& type) {
+    return type.empty() ? std::wstring() : type == L"?" ? std::wstring(T(S::ArcRpaUnknown)) : Fmt(S::ArcRpaTypeFmt, type.c_str());
+}
+
 std::wstring ArcError::Text() const {
     std::wstring s;
     switch (status) {
@@ -293,6 +443,18 @@ std::wstring ArcError::Text() const {
     case ArcStatus::Failed:
         s = SystemErrorText(code);
         break;
+    case ArcStatus::Unsupported:
+        s = T(S::ArcUnsupported);
+        break;
+    case ArcStatus::ReaderStopped:
+        s = T(S::ArcReaderStopped);
+        break;
+    case ArcStatus::NoSandbox:
+        s = std::wstring(T(S::ArcNoSandbox)) + (code ? L"\n" + SystemErrorText(code) : std::wstring());
+        break;
+    }
+    if (!type.empty()) {
+        s = ArchiveTypeText(type) + L"\n" + s;
     }
     return file.empty() ? s : file + L"\n" + s;
 }
@@ -320,36 +482,31 @@ std::shared_ptr<const ArchiveList> ListArchive(const std::wstring& dll, const st
         return found;
     }
 
-    OpenArchive a;
-    *error = Open(a, dll, archive, password, progress);
-    if (!error->Ok()) {
-        return nullptr;
-    }
     auto list = std::make_shared<ArchiveList>();
-    *error = Guarded(progress, [&] {
-        for (const auto& item : *a.reader) {
-            if (progress.cancel) {
-                break;
-            }
-            if (list->entries.size() >= kMaxArchiveEntries) {
-                list->truncated = true;
-                break;
-            }
+    const ArcError unexpected = Guarded(progress, [&] {
+        ArchiveHostClient client(progress);
+        *error = client.Open(dll, archive, password, kMaxArchiveEntries);
+        if (!error->Ok()) {
+            return;
+        }
+        list->type = client.Type();
+        list->truncated = client.Truncated();
+        for (const RawEntry& raw : client.Entries()) {
             ArchiveEntry e;
-            if (!EntryPath(item, archive, &e.path)) {
+            if (!EntryPath(raw, archive, &e.path)) {
                 ++list->skipped;
                 continue;
             }
-            e.isDir = item.isDir();
-            e.size = e.isDir ? 0 : item.size();
-            const bit7z::BitPropVariant time = item.itemProperty(bit7z::BitProperty::MTime);
-            if (time.isFileTime()) {
-                e.modified = time.getFileTime();
-            }
-            e.attributes = item.attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+            e.isDir = raw.isDir;
+            e.size = raw.isDir ? 0 : raw.size;
+            e.modified = FileTimeOf(raw.modified);
+            e.attributes = raw.attributes & kKeptAttributes;
             list->entries.push_back(std::move(e));
         }
     });
+    if (!unexpected.Ok()) {
+        *error = unexpected;
+    }
     if (progress.cancel) {
         error->status = ArcStatus::Cancelled;
     }
@@ -418,54 +575,18 @@ ArcError ExtractArchive(const std::wstring& dll, const std::wstring& archive, co
                         const std::wstring& base, const std::wstring& destDir, const std::wstring& password,
                         ArcProgress& progress, size_t* skipped) {
     *skipped = 0;
-    OpenArchive a;
-    ArcError e = Open(a, dll, archive, password, progress);
-    if (!e.Ok()) {
-        return e;
-    }
-    std::unordered_set<std::wstring> wanted;
-    for (const auto& i : items) {
-        wanted.insert(LowerText(i));
-    }
-    const std::wstring prefix = base.empty() ? std::wstring() : LowerText(base) + L"\\";
-    auto selected = [&](const std::wstring& lower) {
-        if (lower.size() <= prefix.size() || lower.compare(0, prefix.size(), prefix) != 0) {
-            return false;
+    const Selection selection(items, base);
+    ArcError e;
+    const ArcError unexpected = Guarded(progress, [&] {
+        ArchiveHostClient client(progress);
+        e = client.Open(dll, archive, password, 0);
+        if (e.Ok()) {
+            e = ExtractChosen(client, Choose(client.Entries(), archive, selection, skipped), destDir, progress);
         }
-        if (wanted.empty()) {
-            return true;
-        }
-        for (size_t end = lower.size(); end != std::wstring::npos && end > 0; end = lower.rfind(L'\\', end - 1)) {
-            if (wanted.count(lower.substr(0, end))) {
-                return true;
-            }
-        }
-        return false;
-    };
-    std::unordered_set<std::wstring> written;
-    e = Guarded(progress, [&] {
-        Connect(*a.reader, progress);
-        a.reader->setOverwriteMode(bit7z::OverwriteMode::None);
-        // Returning an empty name skips the entry.
-        a.reader->extractTo(destDir, bit7z::RenameCallback([&](const bit7z::BitArchiveItem& item) -> std::wstring {
-                                std::wstring path;
-                                if (!EntryPath(item, archive, &path)) {
-                                    ++*skipped;
-                                    return {};
-                                }
-                                const std::wstring lower = LowerText(path);
-                                if (!selected(lower)) {
-                                    return {};
-                                }
-                                const bool link = item.isSymLink() ||
-                                                  item.itemProperty(bit7z::BitProperty::HardLink).isString();
-                                if (link || (!item.isDir() && !written.insert(lower).second)) {
-                                    ++*skipped;
-                                    return {};
-                                }
-                                return path.substr(prefix.size());
-                            }));
     });
+    if (!unexpected.Ok()) {
+        e = unexpected;
+    }
     if (progress.cancel) {
         e.status = ArcStatus::Cancelled;
     }
@@ -681,6 +802,7 @@ std::wstring NewArchiveTempDir() {
 }
 
 void CleanArchiveTemp() {
+    CleanArchiveHost();  // its copy of the program is in this folder
     AcquireSRWLockExclusive(&g_tempLock);
     const std::wstring root = g_tempRoot;
     g_tempRoot.clear();

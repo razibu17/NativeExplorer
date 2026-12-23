@@ -1264,3 +1264,73 @@ bool IsFromInternetZone(const std::wstring& path) {
     const int zone = atoi(z + 7);
     return zone >= 3;  // 3 = Internet, 4 = restricted sites
 }
+
+namespace {
+
+// Looks for a server in the text of a file whose format does not matter: \\server, //server, \??\UNC\server.
+// step: bytes per character (1 = ANSI, 2 = UTF-16, at any position).
+bool NamesServer(const std::string& data, size_t step) {
+    auto at = [&](size_t i) -> char {  // 0: not a character of this encoding
+        return i < data.size() && (step == 1 || (i + 1 < data.size() && data[i + 1] == 0)) ? data[i] : '\0';
+    };
+    auto slash = [](char c) { return c == '\\' || c == '/'; };
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (!slash(at(i + step))) {
+            continue;
+        }
+        if (at(i) == '?' && i >= step && at(i - step) == '?') {
+            return true;
+        }
+        if (!slash(at(i))) {
+            continue;
+        }
+        // "https://…" is an ordinary address: Windows does not send the password there.
+        std::string before;
+        for (size_t n = 6; n > 0; --n) {
+            before += i >= n * step ? static_cast<char>(tolower(static_cast<unsigned char>(at(i - n * step)))) : '\0';
+        }
+        const bool web = at(i) == '/' && at(i + step) == '/' && (before == "https:" || before.substr(1) == "http:");
+        if (!web) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool IconMayContactServer(const std::wstring& path) {
+    const wchar_t* ext = PathFindExtensionW(path.c_str());
+    const bool url = _wcsicmp(ext, L".url") == 0;
+    if (!url && _wcsicmp(ext, L".lnk") != 0 && _wcsicmp(ext, L".appref-ms") != 0 &&
+        _wcsicmp(PathFindFileNameW(path.c_str()), L"desktop.ini") != 0) {
+        return false;
+    }
+    if (IsFromInternetZone(path)) {
+        return true;
+    }
+    constexpr size_t kMaxSize = 1 << 20;  // much more than any real shortcut
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return true;
+    }
+    std::string data(kMaxSize + 1, '\0');
+    DWORD size = 0;
+    const BOOL read = ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &size, nullptr);
+    CloseHandle(h);
+    data.resize(size);
+    if (!read || size > kMaxSize || NamesServer(data, 1) || NamesServer(data, 2)) {
+        return true;
+    }
+    if (url) {  // [InternetShortcut.W]: same keys, but written in UTF-7, which hides the slashes
+        std::string text;
+        for (const char c : data) {
+            if (c) {
+                text += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            }
+        }
+        return text.find("internetshortcut.w") != std::string::npos;
+    }
+    return false;
+}

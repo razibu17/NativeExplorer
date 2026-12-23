@@ -127,3 +127,7 @@ HRESULT BindToFolder(const std::wstring& folderPath, IShellFolder** folder);
 
 // Internet origin mark (Mark-of-the-Web, ZoneId >= 3).
 bool IsFromInternetZone(const std::wstring& path);
+// A shortcut (.lnk, .url, .appref-ms) or a desktop.ini can name a picture on any server, and Windows contacts that
+// server, with the name of the user and a hash of the password, as soon as the icon is displayed.
+// True if the file comes from the Internet, names a server or cannot be read. False for other types. Reads the file.
+bool IconMayContactServer(const std::wstring& path);

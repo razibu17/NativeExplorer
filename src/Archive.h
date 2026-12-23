@@ -2,11 +2,13 @@
 
 #include "Common.h"
 
-// Archives, through bit7z and the 7z.dll of an installed 7-Zip. Archive.cpp is the only file that
-// includes bit7z. Every function here can be slow: call them from a worker thread.
+// Archives. Reading: in a sandboxed process (see ArchiveHost.h), with the 7z.dll of an installed 7-Zip, or without
+// it for .rpa (see RpaArchive.h). Creation: with bit7z, that only Archive.cpp includes. Every function here can be slow: call them from a worker thread.
 
-// .zip .7z .rar .gz .tgz .tar (by name only: .docx, .jar… keep their usual application).
+// .zip .7z .rar .gz .tgz .tar .rpa (by name only: .docx, .jar… keep their usual application).
 bool IsArchiveName(const std::wstring& name);
+// False for .rpa: read without 7-Zip, and that neither 7-Zip nor WinRAR can open.
+bool NeedsSevenZip(const std::wstring& name);
 // "photos.zip" -> "photos", "src.tar.gz" -> "src"
 std::wstring ArchiveStem(const std::wstring& name);
 
@@ -15,17 +17,26 @@ std::wstring ArchiveStem(const std::wstring& name);
 bool SplitArchivePath(const std::wstring& path, std::wstring* archive, std::wstring* inner);
 
 // Path of an archive entry in the form used here: backslashes, no "." component. False if it is
-// unsafe ("..", absolute, drive letter) or cannot exist on Windows.
+// unsafe ("..", absolute, drive letter), cannot exist on Windows, or holds characters that change the direction
+// of the text ("photo" + U+202E + "gpj.exe" is displayed as "photoexe.jpg").
 bool SafeEntryPath(const std::wstring& raw, std::wstring* safe);
 
-enum class ArcStatus { Ok, Cancelled, NoEngine, Password, Damaged, Failed };
+// Pictures, sounds, videos and plain documents. Anything else could run a program when it is opened: a list of
+// dangerous types would never be complete.
+bool IsHarmlessToOpen(const std::wstring& name);
+
+enum class ArcStatus { Ok, Cancelled, NoEngine, Password, Damaged, Failed, Unsupported, ReaderStopped, NoSandbox };
 struct ArcError {
     ArcStatus status = ArcStatus::Ok;
-    DWORD code = 0;     // Failed: Windows error
+    DWORD code = 0;     // Failed, NoSandbox: Windows error
     std::wstring file;  // file concerned, if known
+    std::wstring type;  // see ArchiveTypeText
     bool Ok() const { return status == ArcStatus::Ok; }
     std::wstring Text() const;  // in the GUI language
 };
+
+// "Ren'Py archive: RPA-3.0", in the GUI language. Empty if type is empty: only .rpa archives have one.
+std::wstring ArchiveTypeText(const std::wstring& type);
 
 struct ArcProgress {
     std::atomic<std::uint64_t> total{0};
@@ -45,6 +56,7 @@ struct ArchiveList {
     std::vector<ArchiveEntry> entries;
     size_t skipped = 0;      // unsafe names
     bool truncated = false;  // more than kMaxArchiveEntries
+    std::wstring type;       // see ArchiveTypeText
 };
 
 // The last lists are kept in memory until the date or size of the archive changes.
@@ -57,7 +69,8 @@ bool ArchiveFolder(const ArchiveList& list, const std::wstring& inner, const std
 // Extracts into destDir, an existing folder created by the caller for this purpose.
 //   items: entries to extract, with everything below them; empty = all
 //   base:  folder of the archive that becomes destDir ("" = root)
-// Unsafe names, links and duplicates are not extracted; *skipped counts them.
+// Unsafe names, links and duplicates are not extracted; *skipped counts them. Some space always remains free on the
+// volume (see DiskBudget), whatever sizes the archive announces.
 ArcError ExtractArchive(const std::wstring& dll, const std::wstring& archive, const std::vector<std::wstring>& items,
                         const std::wstring& base, const std::wstring& destDir, const std::wstring& password,
                         ArcProgress& progress, size_t* skipped);

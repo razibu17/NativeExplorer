@@ -181,6 +181,18 @@ NE_STR(ArcNeeds7Zip, L"Opening archives here requires 7-Zip (64-bit)", L"L'ouver
 NE_STR(ArcWrongPassword, L"Password missing or incorrect", L"Mot de passe absent ou incorrect")
 NE_STR(ArcDamaged, L"The archive is damaged, or its content does not match its extension",
        L"L'archive est endommagée, ou son contenu ne correspond pas à son extension")
+NE_STR(ArcUnsupported, L"This type of archive is not supported", L"Ce type d'archive n'est pas pris en charge")
+NE_STR(ArcReaderStopped, L"The archive reader stopped unexpectedly: the archive may be damaged or hostile",
+       L"Le lecteur d'archives s'est arrêté de façon inattendue : l'archive est peut-être endommagée ou hostile")
+NE_STR(ArcNoSandbox, L"The archive was not opened: the protected process that reads archives could not start",
+       L"L'archive n'a pas été ouverte : le processus protégé qui lit les archives n'a pas pu démarrer")
+NE_STR(ArcRpaTypeFmt, L"Ren'Py archive: %s", L"Archive Ren'Py : %s")
+NE_STR(ArcRpaUnknown, L"Ren'Py archive: unknown type", L"Archive Ren'Py : type inconnu")
+NE_STR(ArcOpenRiskFmt,
+       L"Open “%s”?\n\nIt comes from an archive, and this type of file may run a program on your computer. "
+       L"Open it only if you trust the source of the archive.",
+       L"Ouvrir « %s » ?\n\nIl provient d'une archive, et ce type de fichier peut exécuter un programme sur votre "
+       L"ordinateur. Ne l'ouvrez que si vous faites confiance à la source de l'archive.")
 NE_STR(ArcReadOnly, L"Not available inside an archive: extract the files first",
        L"Indisponible dans une archive : extrayez d'abord les fichiers")
 NE_STR(ArcListCutFmt, L"Only the first %zu entries of the archive are shown",
@@ -199,14 +211,12 @@ NE_STR(ArcDialogWinRar, L"Compress with WinRAR…", L"Compresser avec WinRAR…"
 NE_STR(ArcDefaultName, L"Archive", L"Archive")
 NE_STR(VerCheckAsk,
        L"Check once a week whether your 7-Zip and WinRAR are up to date?\n\n"
-       L"They open files that can come from anywhere, and 7-Zip does it inside Native Explorer: an outdated "
-       L"version can be a security risk.\n\n"
+       L"They open files that can come from anywhere: an outdated version can be a security risk.\n\n"
        L"The check contacts GitHub, at most once a week, when you use an archive. No file name or "
        L"personal information is sent; GitHub sees your IP address, like any website.\n\n"
        L"You can change this in the \"?\" menu.",
        L"Vérifier une fois par semaine si vos programmes 7-Zip et WinRAR sont à jour ?\n\n"
-       L"Ils ouvrent des fichiers de toutes provenances, et 7-Zip le fait à l'intérieur de Native Explorer : une "
-       L"version ancienne peut être un risque de sécurité.\n\n"
+       L"Ils ouvrent des fichiers de toutes provenances : une version ancienne peut être un risque de sécurité.\n\n"
        L"La vérification contacte GitHub, au plus une fois par semaine, quand vous utilisez une archive. "
        L"Aucun nom de fichier ni aucune information personnelle n'est envoyé ; GitHub voit votre adresse IP, "
        L"comme tout site web.\n\n"

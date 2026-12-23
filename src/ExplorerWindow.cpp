@@ -126,6 +126,7 @@ void EnumArchive(const EnumJob& job, EnumResult* r) {
     ArcError e;
     r->passwordTried = !job.password.empty();
     const auto list = ListArchive(DetectTools().sevenZipDll, job.archive, job.password, *job.listing, &e);
+    r->note = ArchiveTypeText(list ? list->type : e.type);
     if (!list) {
         r->error = e.status == ArcStatus::Failed ? e.code : ArcErrorCode(e.status);
         return;
@@ -134,10 +135,9 @@ void EnumArchive(const EnumJob& job, EnumResult* r) {
     if (!ArchiveFolder(*list, inner, job.path, job.showHidden, &r->items)) {
         r->error = ERROR_PATH_NOT_FOUND;
     }
-    if (list->truncated) {
-        r->note = Fmt(S::ArcListCutFmt, list->entries.size());
-    } else if (list->skipped) {
-        r->note = Fmt(S::ArcSkippedFmt, list->skipped);
+    if (list->truncated || list->skipped) {
+        r->note += (r->note.empty() ? L"" : L"   —   ") + (list->truncated ? Fmt(S::ArcListCutFmt, list->entries.size())
+                                                                          : Fmt(S::ArcSkippedFmt, list->skipped));
     }
 }
 
@@ -609,7 +609,7 @@ bool ResolveArchive(const std::wstring& full, bool newTab, NavResult* r) {
     if (!SplitArchivePath(path, &archive, &inner)) {
         return false;
     }
-    if (!DetectTools().sevenZipDll.empty()) {
+    if (!NeedsSevenZip(archive) || !DetectTools().sevenZipDll.empty()) {
         r->outcome = NavOutcome::Folder;
         r->path = path;
         r->archive = archive;
@@ -3714,7 +3714,7 @@ void ExplorerWindow::OnEnumDone(LPARAM lParam) {
         LeaveMissingFolder(*t);
         return;
     }
-    if (!t->archive.empty() && t->error == 0) {
+    if (!t->archive.empty() && t->error == 0 && NeedsSevenZip(t->archive)) {
         PostMessageW(hwnd_, WM_ARCHIVER_CHECK, kArchiveUsed, 0);
     }
     if (t->error == ArcErrorCode(ArcStatus::Password) && displayed && !passwordPrompt_ && !t->passwordRefused) {
@@ -5055,7 +5055,7 @@ void ExplorerWindow::OpenSelection() {
         } else if (!t.archive.empty()) {
             OpenFromArchive(t, it.path);
         } else if (IsArchiveName(it.path)) {
-            Navigate(activePane_, it.path, true);  // browsed like a folder if 7-Zip is installed
+            Navigate(activePane_, it.path, true);  // browsed like a folder, if 7-Zip is installed or not needed
         } else if (!RunScript(it.path)) {
             OpenPath(it.path, false);
         }
@@ -5073,7 +5073,7 @@ void ExplorerWindow::OpenSelection() {
     }
     const int pane = activePane_;
     const std::uint64_t tabId = t.id;
-    const bool browse = !DetectTools().sevenZipDll.empty();
+    const bool sevenZip = !DetectTools().sevenZipDll.empty();
     for (const auto& it : items) {
         int from = 0;
         Tab* source = nullptr;
@@ -5081,7 +5081,7 @@ void ExplorerWindow::OpenSelection() {
             NewTab(pane, it.path, false);
         } else if (FindTab(tabId, &from, &source) && !source->archive.empty()) {
             OpenFromArchive(*source, it.path);
-        } else if (browse && IsArchiveName(it.path)) {
+        } else if (IsArchiveName(it.path) && (sevenZip || !NeedsSevenZip(it.path))) {
             NewTab(pane, it.path, false);
         } else if (!RunScript(it.path)) {
             OpenPath(it.path, false);

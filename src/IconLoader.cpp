@@ -1,5 +1,6 @@
 #include "IconLoader.h"
 
+#include "ShellOps.h"
 #include "resource.h"
 
 namespace {
@@ -20,6 +21,10 @@ bool IconLoader::Start(HWND notify) {
     hwnd_ = notify;
     // Two threads: a file on a network share that does not answer must not hold back the others.
     return queue_.Start(2, [notify](const IconRequest& r) {
+        if (IconMayContactServer(r.path)) {
+            Post(notify, r.key, -1, false);  // keeps the icon of the file type
+            return;
+        }
         SHFILEINFOW sfi{};
         const bool ok = SHGetFileInfoW(r.path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | SHGFI_SMALLICON) != 0;
         Post(notify, r.key, ok ? sfi.iIcon : -1, false);

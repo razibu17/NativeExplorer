@@ -23,3 +23,6 @@ obj/
 
 # Local source backups
 backup-*.zip
+
+# Ren'Py archives used as samples
+*.rpa

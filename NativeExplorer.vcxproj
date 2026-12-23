@@ -66,7 +66,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;mfplat.dll;mfreadwrite.dll;d3d11.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;mfplat.dll;mfreadwrite.dll;d3d11.dll;userenv.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -103,7 +103,7 @@
       <CETCompat>true</CETCompat>
       <!-- Non-KnownDLL imports are loaded on first use, after SetDefaultDllDirectories (System32 only),
            never from the executable's folder. -->
-      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;mfplat.dll;mfreadwrite.dll;d3d11.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <DelayLoadDLLs>comctl32.dll;dwmapi.dll;uxtheme.dll;mpr.dll;bcrypt.dll;winhttp.dll;version.dll;propsys.dll;mfplat.dll;mfreadwrite.dll;d3d11.dll;userenv.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <AdditionalDependencies>delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- /DEPENDENTLOADFLAG:0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32 for static imports. -->
       <AdditionalOptions>/guard:cf /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
@@ -156,7 +156,14 @@
     <ClCompile Include="src\Tools.cpp" />
     <ClCompile Include="src\UpdateCheck.cpp" />
     <ClCompile Include="src\ArchiveJobs.cpp" />
+    <ClCompile Include="src\RpaArchive.cpp" />
+    <ClCompile Include="src\HelperProcess.cpp" />
+    <ClCompile Include="src\ArchiveHost.cpp" />
     <ClCompile Include="src\Archive.cpp">
+      <PreprocessorDefinitions>BIT7Z_USE_NATIVE_STRING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>third_party\bit7z\include;third_party\7zip\CPP;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="src\SevenZipReader.cpp">
       <PreprocessorDefinitions>BIT7Z_USE_NATIVE_STRING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>third_party\bit7z\include;third_party\7zip\CPP;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
@@ -208,6 +215,10 @@
     <ClInclude Include="src\Tools.h" />
     <ClInclude Include="src\Archive.h" />
     <ClInclude Include="src\ArchiveJobs.h" />
+    <ClInclude Include="src\RpaArchive.h" />
+    <ClInclude Include="src\HelperProcess.h" />
+    <ClInclude Include="src\ArchiveHost.h" />
+    <ClInclude Include="src\SevenZipReader.h" />
     <None Include="src\Strings.inc" />
     <ClInclude Include="src\resource.h" />
   </ItemGroup>
