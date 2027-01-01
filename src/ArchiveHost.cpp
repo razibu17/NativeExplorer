@@ -1,5 +1,6 @@
 #include "ArchiveHost.h"
 
+#include "PictureLoader.h"
 #include "RpaArchive.h"
 
 #include <mutex>
@@ -27,6 +28,9 @@ std::uint32_t g_testReader = 0;
 std::wstring g_testReaderText;
 bool g_testReaderCopy = false;
 std::uint64_t g_testDiskBudget = ~0ull;
+DWORD g_testPictureSilenceMs = kPictureSilenceMs;
+DWORD g_testPictureBatchMs = kPictureBatchMs;
+std::uint32_t g_testDecoder = 0;
 #endif
 
 namespace {
@@ -43,6 +47,7 @@ constexpr int kMaxVolumes = 10000;
 constexpr DWORD kMsgOpen = 1;
 constexpr DWORD kMsgVolumeAnswer = 2;
 constexpr DWORD kMsgExtract = 3;
+constexpr DWORD kMsgFetch = 4;
 // From the reader
 constexpr DWORD kMsgVolume = 10;
 constexpr DWORD kMsgOpened = 11;
@@ -52,6 +57,11 @@ constexpr DWORD kMsgBegin = 14;
 constexpr DWORD kMsgData = 15;
 constexpr DWORD kMsgProgress = 16;
 constexpr DWORD kMsgDone = 17;
+constexpr DWORD kMsgFetchDone = 18;
+constexpr std::uint32_t kNoEntry = 0xFFFFFFFF;
+// Picture decoder
+constexpr DWORD kMsgDecode = 30;
+constexpr DWORD kMsgPicture = 31;
 
 struct OpenRequest {
     ArchiveKind kind = ArchiveKind::Zip;
@@ -287,6 +297,108 @@ ReadResult ExtractSevenZip(Host& host, SevenZipReader& reader, const std::vector
     return reader.Extract(indices, output);
 }
 
+// --- Small entries (pictures), read into memory: they are decoded elsewhere (see RunPictureHost) ---------------
+
+bool SendEntry(Host& host, std::uint32_t index, const std::vector<BYTE>& data) {
+    return host.Send(kMsgBegin, &index, sizeof(index)) && (data.empty() || host.SendData(data.data(), data.size()));
+}
+
+// False: invalid request or broken pipe. Entries that cannot be read, or are too large, are left out.
+bool ServeFetch(Host& host, SevenZipReader& reader, const std::vector<RpaEntry>& rpaEntries, bool rpa,
+                const std::vector<BYTE>& request, size_t count) {
+    if (request.empty() || request.size() % sizeof(std::uint32_t) != 0) {
+        return false;
+    }
+    std::vector<std::uint32_t> indices(request.size() / sizeof(std::uint32_t));
+    memcpy(indices.data(), request.data(), request.size());
+    for (size_t k = 0; k < indices.size(); ++k) {
+        if (indices[k] >= count || (k > 0 && indices[k] <= indices[k - 1])) {
+            return false;
+        }
+    }
+    if (rpa) {
+        for (const std::uint32_t i : indices) {
+            const RpaEntry& e = rpaEntries[i];
+            std::vector<BYTE> data;
+            bool ok = e.size <= kMaxPictureBytes;
+            for (const auto& s : e.segments) {
+                if (!ok) {
+                    break;
+                }
+                if (s.prefix) {
+                    data.insert(data.end(), s.prefix->begin(), s.prefix->end());
+                }
+                const size_t at = data.size();
+                ok = data.size() + s.length <= kMaxPictureBytes;
+                if (ok && s.length > 0) {
+                    data.resize(at + static_cast<size_t>(s.length));
+                    ok = ReadFileAt(host.file, s.offset, data.data() + at, static_cast<DWORD>(s.length));
+                }
+            }
+            if (ok && !SendEntry(host, i, data)) {
+                return false;
+            }
+        }
+        return host.Send(kMsgFetchDone);
+    }
+    // One extraction for all of them: a "solid" archive is decompressed only once.
+    std::vector<BYTE> data;
+    bool tooBig = false;
+    bool broken = false;
+    std::uint32_t current = kNoEntry;
+    std::uint32_t last = kNoEntry;  // last entry done
+    const auto finish = [&] {
+        if (current == kNoEntry) {
+            return true;
+        }
+        const bool sent = tooBig || SendEntry(host, current, data);
+        last = current;
+        current = kNoEntry;
+        data.clear();
+        tooBig = false;
+        return sent;
+    };
+    SevenZipReader::Output output;
+    output.begin = [&](std::uint32_t index) {
+        broken = !finish();
+        current = index;
+        return !broken;
+    };
+    output.write = [&](const void* p, DWORD size) {
+        if (data.size() + size > kMaxPictureBytes) {
+            tooBig = true;  // a "decompression bomb" is not read to its end
+            data.clear();
+            return false;
+        }
+        const auto* b = static_cast<const BYTE*>(p);
+        data.insert(data.end(), b, b + size);
+        return true;
+    };
+    output.progress = ProgressSender(host);
+    for (;;) {
+        std::vector<std::uint32_t> rest;
+        for (const std::uint32_t i : indices) {
+            if (last == kNoEntry || i > last) {
+                rest.push_back(i);
+            }
+        }
+        if (rest.empty()) {
+            break;
+        }
+        const std::uint32_t before = last;
+        // An entry that fails (damaged, password…) ends the extraction: it is sent as far as it went, and the
+        // decoder does not recognize it. The extraction then goes on after it.
+        reader.Extract(rest, output);
+        if (broken || !finish()) {
+            return false;
+        }
+        if (last == before) {
+            break;  // no progress: the others cannot be read either
+        }
+    }
+    return host.Send(kMsgFetchDone);
+}
+
 void Serve(Host& host) {
     DWORD type = 0;
     std::vector<BYTE> data;
@@ -353,8 +465,20 @@ void Serve(Host& host) {
         return;
     }
 
-    if (!ReceiveHelperMessage(host.in, &type, &data) || type != kMsgExtract || data.size() % sizeof(std::uint32_t) != 0) {
-        return;  // only the list was wanted
+    // Small entries, as many times as wanted; or one extraction, which ends the reader.
+    for (;;) {
+        if (!ReceiveHelperMessage(host.in, &type, &data)) {
+            return;  // only the list was wanted
+        }
+        if (type != kMsgFetch) {
+            break;
+        }
+        if (!ServeFetch(host, reader, rpaEntries, rpa, data, count)) {
+            return;
+        }
+    }
+    if (type != kMsgExtract || data.size() % sizeof(std::uint32_t) != 0) {
+        return;
     }
     std::vector<std::uint32_t> indices(data.size() / sizeof(std::uint32_t));
     if (!indices.empty()) {
@@ -486,7 +610,10 @@ HANDLE CreateReaderJob() {
     return job;
 }
 
-bool StartSandboxed(const std::wstring& args, const std::vector<HANDLE>& handles, HANDLE job, PROCESS_INFORMATION* pi) {
+// lessPrivileged: a "less privileged" AppContainer (the archive reader), which cannot use COM nor read most of the
+// registry. Otherwise an ordinary one (the picture decoder), like the apps of the Microsoft Store.
+bool StartSandboxed(const std::wstring& args, const std::vector<HANDLE>& handles, HANDLE job, PROCESS_INFORMATION* pi,
+                    bool lessPrivileged = true) {
     DWORD64 mitigations =
         PROCESS_CREATION_MITIGATION_POLICY_HEAP_TERMINATE_ALWAYS_ON |
         PROCESS_CREATION_MITIGATION_POLICY_BOTTOM_UP_ASLR_ALWAYS_ON |
@@ -515,13 +642,15 @@ bool StartSandboxed(const std::wstring& args, const std::vector<HANDLE>& handles
         }
         SECURITY_CAPABILITIES capabilities{};
         capabilities.AppContainerSid = sid.p;
-        const std::vector<HelperAttribute> attributes = {
+        std::vector<HelperAttribute> attributes = {
             {PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)},
-            {PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &strict, sizeof(strict)},
             {PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations, sizeof(mitigations)},
             {PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &noChild, sizeof(noChild)},
             {PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job)},
         };
+        if (lessPrivileged) {
+            attributes.push_back({PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &strict, sizeof(strict)});
+        }
         AcquireSRWLockShared(&g_sandboxLock);
         std::wstring exe = g_copyPath;
         ReleaseSRWLockShared(&g_sandboxLock);
@@ -691,11 +820,88 @@ std::uint64_t DiskBudget(const std::wstring& dir) {
     return available.QuadPart > reserve ? available.QuadPart - reserve : 0;
 }
 
+// --- Picture decoder process ---------------------------------------------------------------------------------
+
+namespace {
+
+// Request: maxWidth, maxHeight, the length of the extension (characters), the extension, then the bytes.
+std::vector<BYTE> EncodeDecode(UINT maxW, UINT maxH, const std::wstring& extension, const std::vector<BYTE>& bytes) {
+    WireWriter w;
+    w.U32(maxW);
+    w.U32(maxH);
+    w.Text(extension);
+#ifdef FILEOPS_TEST
+    w.U32(g_testDecoder);
+    w.Text(g_testReaderText);
+#endif
+    w.bytes.insert(w.bytes.end(), bytes.begin(), bytes.end());
+    return std::move(w.bytes);
+}
+
+constexpr size_t kMaxExtension = 16;
+
+#ifdef FILEOPS_TEST
+void TestDecoder(HANDLE out, std::uint32_t test, const std::wstring& text, UINT maxW, UINT maxH);
+#endif
+
+}  // namespace
+
+int RunPictureHost(int argc, LPWSTR* argv) {
+    if (argc != 4) {
+        return 1;
+    }
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
+    const HANDLE in = HandleFromArg(argv[2], FILE_TYPE_PIPE);
+    const HANDLE out = HandleFromArg(argv[3], FILE_TYPE_PIPE);
+    if (!in || !out || FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {  // the decoders are COM objects
+        return 1;
+    }
+    DWORD type = 0;
+    std::vector<BYTE> data;
+    while (ReceiveHelperMessage(in, &type, &data, static_cast<DWORD>(kMaxPictureBytes) + 4096) && type == kMsgDecode) {
+        WireReader in(data);
+        std::uint32_t maxW = 0;
+        std::uint32_t maxH = 0;
+        std::wstring extension;
+        if (!in.U32(&maxW) || !in.U32(&maxH) || !in.Text(&extension) || extension.size() > kMaxExtension || maxW == 0 ||
+            maxH == 0 || maxW > kMaxPictureBox || maxH > kMaxPictureBox ||
+            static_cast<std::uint64_t>(maxW) * maxH > kMaxPicturePixels) {
+            break;
+        }
+#ifdef FILEOPS_TEST
+        std::uint32_t test = 0;
+        std::wstring text;
+        if (!in.U32(&test) || !in.Text(&text)) {
+            break;
+        }
+        if (test) {
+            TestDecoder(out, test, text, maxW, maxH);
+            continue;
+        }
+#endif
+        const size_t at = in.Used();
+        DecodedPicture picture;
+        if (!DecodePicture(data.data() + at, data.size() - at, extension, maxW, maxH, &picture.width, &picture.height,
+                           &picture.pixels)) {
+            picture = {};
+        }
+        WireWriter answer;
+        answer.U32(picture.width);
+        answer.U32(picture.height);
+        answer.bytes.insert(answer.bytes.end(), picture.pixels.begin(), picture.pixels.end());
+        if (!SendHelperMessage(out, kMsgPicture, answer.bytes)) {
+            break;
+        }
+    }
+    CoUninitialize();
+    return 0;
+}
+
 // =================================================================================================
 // Main process
 // =================================================================================================
 
-struct ArchiveHostClient::Process {
+struct SandboxProcess {
     Handle process;
     Handle job;
     Handle toReader;
@@ -705,16 +911,19 @@ struct ArchiveHostClient::Process {
     std::wstring tempDir;  // .tar.gz
     const std::atomic<bool>* cancel = nullptr;
     std::atomic<bool> diskFull{false};
+    std::atomic<ULONGLONG> deadline{0};  // pictures: the reader must have answered by then (0 = none)
 
-    // Ends the reader if the user cancels, even if it does not answer, or if it is filling the disk.
+    // Ends the reader if the user cancels, even if it does not answer, or if it is filling the disk, or if it takes
+    // too long over pictures.
     static unsigned __stdcall Watch(void* arg) {
-        auto* p = static_cast<Process*>(arg);
+        auto* p = static_cast<SandboxProcess*>(arg);
         while (WaitForSingleObject(p->stop.h, 50) == WAIT_TIMEOUT) {
             const bool full = !p->tempDir.empty() && DiskBudget(p->tempDir) == 0;
             if (full) {
                 p->diskFull = true;
             }
-            if (full || *p->cancel) {
+            const ULONGLONG until = p->deadline;
+            if (full || *p->cancel || (until && GetTickCount64() > until)) {
                 TerminateJobObject(p->job.h, 1);
                 break;
             }
@@ -722,7 +931,7 @@ struct ArchiveHostClient::Process {
         return 0;
     }
 
-    ~Process() {
+    ~SandboxProcess() {
         if (watcher.Ok()) {
             SetEvent(stop.h);
             WaitForSingleObject(watcher.h, INFINITE);
@@ -740,6 +949,9 @@ struct ArchiveHostClient::Process {
         }
     }
 };
+
+struct ArchiveHostClient::Process : SandboxProcess {};
+struct PictureHostClient::Process : SandboxProcess {};
 
 ArchiveHostClient::ArchiveHostClient(ArcProgress& progress) : progress_(progress) {}
 ArchiveHostClient::~ArchiveHostClient() = default;
@@ -995,6 +1207,180 @@ ArcError ArchiveHostClient::Extract(const std::vector<std::uint32_t>& indices, c
     }
 }
 
+namespace {
+
+DWORD PictureSilence() {
+#ifdef FILEOPS_TEST
+    return g_testPictureSilenceMs;
+#else
+    return kPictureSilenceMs;
+#endif
+}
+
+}  // namespace
+
+ArcError ArchiveHostClient::Fetch(const std::vector<std::uint32_t>& indices,
+                                  const std::function<void(std::uint32_t index, std::vector<BYTE>& bytes)>& done) {
+    if (indices.empty()) {
+        return {};
+    }
+    if (!p_) {
+        return Stopped();
+    }
+    for (size_t k = 0; k < indices.size(); ++k) {
+        if (indices[k] >= entries_.size() || entries_[indices[k]].isDir || (k > 0 && indices[k] <= indices[k - 1])) {
+            return {ArcStatus::Failed, ERROR_INVALID_PARAMETER, {}, {}};
+        }
+    }
+#ifdef FILEOPS_TEST
+    const ULONGLONG end = GetTickCount64() + g_testPictureBatchMs;
+#else
+    const ULONGLONG end = GetTickCount64() + kPictureBatchMs;
+#endif
+    const auto arm = [&] { p_->deadline = std::min(end, GetTickCount64() + PictureSilence()); };
+    arm();
+    if (!SendHelperMessage(p_->toReader.h, kMsgFetch, indices.data(), indices.size() * sizeof(std::uint32_t))) {
+        return Stopped();
+    }
+    size_t next = 0;  // the entries follow the order of the request; some can be missing
+    std::uint32_t current = kNoEntry;
+    std::vector<BYTE> content;
+    const auto finish = [&] {
+        if (current != kNoEntry) {
+            p_->deadline = 0;  // the time taken by done does not count
+            done(current, content);
+            content.clear();
+            current = kNoEntry;
+            arm();
+        }
+    };
+    DWORD type = 0;
+    std::vector<BYTE> bytes;
+    for (;;) {
+        if (!ReceiveHelperMessage(p_->fromReader.h, &type, &bytes, kMaxAnswer)) {
+            return Stopped();
+        }
+        arm();
+        if (progress_.cancel) {
+            return Stopped();
+        }
+        if (type == kMsgProgress) {
+            if (!ReadProgress(bytes)) {
+                return Stopped();
+            }
+        } else if (type == kMsgBegin) {
+            std::uint32_t index = 0;
+            WireReader in(bytes);
+            if (!in.U32(&index) || !in.AtEnd()) {
+                return Stopped();
+            }
+            while (next < indices.size() && indices[next] < index) {
+                ++next;  // left out: cannot be read
+            }
+            if (next >= indices.size() || indices[next] != index) {
+                return Stopped();
+            }
+            ++next;
+            finish();
+            current = index;
+        } else if (type == kMsgData) {
+            const RawEntry& e = entries_[current == kNoEntry ? 0 : current];
+            const std::uint64_t size = content.size() + bytes.size();
+            if (current == kNoEntry || bytes.empty() || size > kMaxPictureBytes || (e.sizeKnown && size > e.size)) {
+                return Stopped();
+            }
+            content.insert(content.end(), bytes.begin(), bytes.end());
+        } else if (type == kMsgFetchDone) {
+            if (!bytes.empty()) {
+                return Stopped();
+            }
+            finish();
+            p_->deadline = 0;
+            return progress_.cancel ? Stopped() : ArcError{};
+        } else {
+            return Stopped();
+        }
+    }
+}
+
+PictureHostClient::PictureHostClient(ArcProgress& progress) : progress_(progress) {}
+PictureHostClient::~PictureHostClient() = default;
+
+bool PictureHostClient::Start() {
+    constexpr int kMaxStarts = 3;
+    if (++starts_ > kMaxStarts) {
+        return false;  // keeps stopping: the pictures keep their icons
+    }
+    p_ = std::make_unique<Process>();
+    p_->cancel = &progress_.cancel;
+    Handle readerIn;
+    Handle readerOut;
+    if (!CreatePipe(&readerIn.h, &p_->toReader.h, nullptr, 0) || !CreatePipe(&p_->fromReader.h, &readerOut.h, nullptr, kBlock) ||
+        !SetHandleInformation(readerIn.h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
+        !SetHandleInformation(readerOut.h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+        p_.reset();
+        return false;
+    }
+    p_->job.h = CreateReaderJob();
+    const std::wstring args = std::wstring(kPictureHostArg) + L" " + HandleArg(readerIn.h) + L" " + HandleArg(readerOut.h);
+    PROCESS_INFORMATION pi{};
+    if (!p_->job.Ok() || !StartSandboxed(args, {readerIn.h, readerOut.h}, p_->job.h, &pi, false)) {
+        p_.reset();
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    p_->process.h = pi.hProcess;
+    readerIn.Close();  // only the decoder keeps its ends: a pipe then closes when it dies
+    readerOut.Close();
+    p_->stop.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (p_->stop.Ok()) {
+        p_->watcher.h = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, SandboxProcess::Watch, p_.get(), 0, nullptr));
+    }
+    if (!p_->watcher.Ok()) {
+        p_.reset();
+        return false;
+    }
+    return true;
+}
+
+bool PictureHostClient::Decode(const std::vector<BYTE>& bytes, const std::wstring& extension, UINT maxWidth, UINT maxHeight,
+                               DecodedPicture* out) {
+    *out = {};
+    if (bytes.empty() || bytes.size() > kMaxPictureBytes || extension.size() > kMaxExtension || maxWidth == 0 ||
+        maxHeight == 0 || maxWidth > kMaxPictureBox || maxHeight > kMaxPictureBox ||
+        static_cast<std::uint64_t>(maxWidth) * maxHeight > kMaxPicturePixels || progress_.cancel) {
+        return false;
+    }
+    if (!p_ && !Start()) {
+        return false;
+    }
+    p_->deadline = GetTickCount64() + PictureSilence();
+    DWORD type = 0;
+    std::vector<BYTE> answer;
+    constexpr size_t kHeader = 2 * sizeof(std::uint32_t);
+    if (!SendHelperMessage(p_->toReader.h, kMsgDecode, EncodeDecode(maxWidth, maxHeight, extension, bytes)) ||
+        !ReceiveHelperMessage(p_->fromReader.h, &type, &answer, static_cast<DWORD>(kHeader + kMaxPicturePixels * 4)) ||
+        type != kMsgPicture || answer.size() < kHeader) {
+        p_.reset();  // stopped, or too slow: started again for the next picture
+        return false;
+    }
+    p_->deadline = 0;
+    std::uint32_t size[2]{};
+    memcpy(size, answer.data(), kHeader);
+    if ((size[0] == 0) != (size[1] == 0) || size[0] > maxWidth || size[1] > maxHeight ||
+        answer.size() - kHeader != static_cast<std::uint64_t>(size[0]) * size[1] * 4) {
+        p_.reset();  // the decoder is not to be trusted any more
+        return false;
+    }
+    if (size[0] == 0) {
+        return false;  // not a picture that Windows can read
+    }
+    out->width = size[0];
+    out->height = size[1];
+    out->pixels.assign(answer.begin() + kHeader, answer.end());
+    return true;
+}
+
 void CleanArchiveHost() {
     AcquireSRWLockExclusive(&g_sandboxLock);
     if (g_copyLock != INVALID_HANDLE_VALUE) {
@@ -1183,9 +1569,93 @@ void TestReader(Host& host, const OpenRequest& request) {
         host.SendData("aa", 2);
         Sleep(INFINITE);
         break;
+    case 30:  // fetch: correct, entry 0 only
+    case 31:  // fetch: more than announced
+    case 32:  // fetch: out of order
+    case 33:  // fetch: silent
+    case 34:  // fetch: keeps sending progress, for ever
+    case 35:  // fetch: correct twice, in the same reader
+    case 36:  // fetch: an entry that was not asked for
+    case 37: {  // fetch: data before any entry
+        list();  // receives the first request
+        for (int round = 0; round < (request.test == 35 ? 2 : 1); ++round) {
+            if (round > 0) {
+                DWORD message = 0;
+                std::vector<BYTE> data;
+                ReceiveHelperMessage(host.in, &message, &data);
+            }
+            switch (request.test) {
+            case 30:
+            case 35:
+                begin(0);
+                host.SendData("aaaa", 4);
+                break;
+            case 31:
+                begin(0);
+                host.SendData("aaaaa", 5);
+                break;
+            case 32:
+                begin(1);
+                begin(0);
+                break;
+            case 33:
+                Sleep(INFINITE);
+                break;
+            case 34:
+                for (;;) {
+                    const std::uint64_t values[2] = {1, 2};
+                    host.Send(kMsgProgress, values, sizeof(values));
+                    Sleep(100);
+                }
+            case 36:
+                begin(5);
+                break;
+            case 37:
+                host.SendData("aaaa", 4);
+                break;
+            default:
+                break;
+            }
+            host.Send(kMsgFetchDone);
+        }
+        Sleep(INFINITE);
+        break;
+    }
     default:
         break;
     }
+}
+
+// The picture decoder, misbehaving.
+void TestDecoder(HANDLE out, std::uint32_t test, const std::wstring& text, UINT maxW, UINT maxH) {
+    WireWriter w;
+    switch (test) {
+    case 1:  // larger than asked
+        w.U32(maxW + 1);
+        w.U32(1);
+        w.bytes.resize(w.bytes.size() + (maxW + 1) * 4);
+        break;
+    case 2:  // fewer pixels than announced
+        w.U32(2);
+        w.U32(2);
+        w.bytes.resize(w.bytes.size() + 3 * 4);
+        break;
+    case 3:  // silent
+        Sleep(INFINITE);
+        break;
+    case 4:  // crash
+        *static_cast<volatile int*>(nullptr) = 1;
+        break;
+    case 5: {  // the sandbox, seen from the inside: what a hostile picture would reach, as the only pixel
+        w.U32(1);
+        w.U32(1);
+        w.U32(TryEverything(text));
+        break;
+    }
+    default:
+        break;
+    }
+    SendHelperMessage(out, kMsgPicture, w.bytes);
 }
 
 }  // namespace

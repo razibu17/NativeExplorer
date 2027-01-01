@@ -31,6 +31,7 @@ public:
     bool Flag(bool* v);
     bool Text(std::wstring* s);
     bool AtEnd() const { return at_ == bytes_.size(); }
+    size_t Used() const { return at_; }  // bytes read so far: raw data can follow
 
 private:
     bool Raw(void* p, size_t n);

@@ -76,16 +76,17 @@ HBITMAP ToBitmap(IWICBitmapSource* source, unsigned maxSide, bool* opaque) {
     return bmp;
 }
 
-// Reduces a picture to maxSide, in premultiplied BGRA.
-bool Convert(IWICImagingFactory* factory, IWICBitmapSource* source, unsigned maxSide, ComPtr<IWICFormatConverter>* out) {
+// Reduces a picture to fit maxW x maxH, in the given format (premultiplied BGRA for GDI).
+bool Convert(IWICImagingFactory* factory, IWICBitmapSource* source, unsigned maxW, unsigned maxH, REFWICPixelFormatGUID format,
+             ComPtr<IWICFormatConverter>* out) {
     UINT w = 0;
     UINT h = 0;
-    if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0) {
+    if (FAILED(source->GetSize(&w, &h)) || w == 0 || h == 0 || maxW == 0 || maxH == 0) {
         return false;
     }
     ComPtr<IWICBitmapScaler> scaler;
-    if (w > maxSide || h > maxSide) {
-        const double s = std::min(maxSide / static_cast<double>(w), maxSide / static_cast<double>(h));
+    if (w > maxW || h > maxH) {
+        const double s = std::min(maxW / static_cast<double>(w), maxH / static_cast<double>(h));
         const UINT sw = std::max(1u, static_cast<UINT>(w * s));
         const UINT sh = std::max(1u, static_cast<UINT>(h * s));
         if (FAILED(factory->CreateBitmapScaler(scaler.Put())) || !scaler ||
@@ -95,8 +96,11 @@ bool Convert(IWICImagingFactory* factory, IWICBitmapSource* source, unsigned max
         source = scaler.Get();
     }
     return SUCCEEDED(factory->CreateFormatConverter(out->Put())) && *out &&
-           SUCCEEDED((*out)->Initialize(source, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
-                                        WICBitmapPaletteTypeCustom));
+           SUCCEEDED((*out)->Initialize(source, format, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom));
+}
+
+bool Convert(IWICImagingFactory* factory, IWICBitmapSource* source, unsigned maxSide, ComPtr<IWICFormatConverter>* out) {
+    return Convert(factory, source, maxSide, maxSide, GUID_WICPixelFormat32bppPBGRA, out);
 }
 
 }  // namespace
@@ -157,6 +161,55 @@ HBITMAP LoadPicture(const std::wstring& path, unsigned maxSide, bool* opaque) {
         }
     }
     return ToBitmap(conv.Get(), maxSide, opaque);
+}
+
+bool DecodePicture(const void* data, size_t size, const std::wstring& extension, UINT maxWidth, UINT maxHeight,
+                   UINT* width, UINT* height, std::vector<BYTE>* pixels) {
+    *width = 0;
+    *height = 0;
+    pixels->clear();
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    UINT w = 0;
+    UINT h = 0;
+    if (!data || size == 0 || size > MAXDWORD || maxWidth == 0 || maxHeight == 0 ||
+        FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.Put()))) ||
+        !factory || FAILED(factory->CreateStream(stream.Put())) || !stream ||
+        FAILED(stream->InitializeFromMemory(static_cast<BYTE*>(const_cast<void*>(data)), static_cast<DWORD>(size))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.Put())) ||
+        !decoder || FAILED(decoder->GetFrame(0, frame.Put())) || !frame || FAILED(frame->GetSize(&w, &h)) || w == 0 ||
+        h == 0 || w > kMaxSource || h > kMaxSource) {
+        return false;
+    }
+    const auto turn = _wcsicmp(extension.c_str(), L".heic") == 0 ? WICBitmapTransformRotate0 : Orientation(frame.Get());
+    const bool sideways = (turn & WICBitmapTransformRotate90) != 0;  // a quarter turn, one way or the other
+    ComPtr<IWICFormatConverter> conv;
+    if (!Convert(factory.Get(), frame.Get(), sideways ? maxHeight : maxWidth, sideways ? maxWidth : maxHeight,
+                 GUID_WICPixelFormat32bppBGRA, &conv)) {
+        return false;
+    }
+    IWICBitmapSource* result = conv.Get();
+    ComPtr<IWICBitmap> copy;
+    ComPtr<IWICBitmapFlipRotator> rotator;
+    if (turn != WICBitmapTransformRotate0 &&
+        SUCCEEDED(factory->CreateBitmapFromSource(conv.Get(), WICBitmapCacheOnLoad, copy.Put())) && copy &&
+        SUCCEEDED(factory->CreateBitmapFlipRotator(rotator.Put())) && rotator &&
+        SUCCEEDED(rotator->Initialize(copy.Get(), turn))) {
+        result = rotator.Get();
+    }
+    if (FAILED(result->GetSize(&w, &h)) || w == 0 || h == 0 || w > maxWidth || h > maxHeight) {
+        return false;
+    }
+    pixels->resize(static_cast<size_t>(w) * h * 4);
+    if (FAILED(result->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels->size()), pixels->data()))) {
+        pixels->clear();
+        return false;
+    }
+    *width = w;
+    *height = h;
+    return true;
 }
 
 bool PictureLoader::Start(HWND notify, UINT message) {

@@ -61,7 +61,8 @@ The executable is not code-signed, so Windows SmartScreen may warn on first star
 | **Tabs** | Up to 32 tabs per pane. Tabs are restored at the next start. Middle-click a folder to open it in a new tab. Ctrl+Shift+T reopens the last closed tabs (up to 20 of the session), with their history. |
 | **Dual pane** | Two independent panes (F9), each with its own tabs and drive selector. F6 / Shift+F6 copy or move to the other pane. Swap panes, open the same folder in the other pane, [compare and synchronize folders](#compare-and-synchronize-folders). |
 | **Drive selector** | A dropdown at the left of each pane's tab row lists every drive with its icon, label and free space. Alt+F1 / Alt+F2 open it. |
-| **Folder tree** | Favorites and "This PC". Right-click a folder and choose *Add to favorites* to pin it below the personal folders; right-click a pinned folder to move or remove it. One that is not available (network, USB drive) stays in the list. The tree follows the current folder and updates when a USB drive is plugged in or removed. |
+| **Folder tree** | Favorites and "This PC". Right-click a folder and choose *Add to favorites* to pin it below the personal folders; right-click a pinned folder to move or remove it. One that is not available (network, USB drive) stays in the list. The tree follows the current folder and updates when a USB drive is plugged in or removed. Folders created, renamed, moved or deleted, here or by another program, appear or disappear in the tree, whose open branches stay open. Drag files onto a folder of the tree to move or copy them there; hovering a closed folder opens it, and the tree scrolls near its edges. |
+| **Type to select** | In the list and the Photos view, type the first letters of a name to select it. Type the same letter again for the next name that starts with it. |
 | **Views** | Photos; extra large (256 px), large (192 px), medium (96 px) and small icons (32 px), all with thumbnails; list; details. Ctrl+mouse wheel changes the size in steps, then the view. Folders show the first pictures they contain (local drives only). |
 | **Photos view** | Ctrl+Shift+0. Pictures and videos side by side in rows, in their own shape and never cropped, in the order of the list. Ctrl+mouse wheel changes their height. Videos carry a play sign and their length in the top left corner. Folders and other files appear as tiles. Selection, copy, rename, drag and drop and the context menu work as in the other views. |
 | **View per folder** | The view, sort order and optional columns you choose are remembered for that folder only (the 500 most recent ones). *View → Use this view for all folders*, *Forget folder views*, or turn off *Remember the view of each folder*. |
@@ -253,6 +254,7 @@ Native Explorer reads and writes archives with the `7z.dll` of an **installed 7-
 
 **Browsing.** Double-click an archive to open it like a folder. Its content has an ordinary address, such as `C:\Downloads\photos.zip\2026`, so tabs, history, sorting, views and the name filter work.
 - An archive is **read-only** here: rename, delete, paste, drag and drop, preview and recursive search are not available inside it. Right-click to extract, or press F6 to extract the selection to the other pane.
+- **Pictures** show their thumbnails in the icon views and the Photos view, as in a folder. They are read from the archive in its own order, in the background, and decoded in a sandbox. Entries over 32 MB, pictures of encrypted archives, and videos keep their icons. Animations do not play inside an archive.
 - Opening a file extracts a read-only copy to a temporary folder, removed when the application exits. Save your changes elsewhere.
 - Up to 200,000 entries are shown. Without 7-Zip, archives other than `.rpa` open with their usual application.
 
@@ -408,7 +410,7 @@ The `tests` folder holds nine automated test suites. `FileOpsTest.cpp` runs the 
 - folder-size computation and cancellation
 - SHA-256 / SHA-512 against published test vectors, cancellation, argument quoting, 7-Zip and WinRAR version check without network access (`ToolsTest.cpp`)
 - sort order compared with the Windows function that Explorer uses, detection of a refresh without change, search on one and several threads (same results, limit, cancellation, links not followed), `date:` option (`ListTest.cpp`)
-- archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. `.rpa` archives made with Python, damaged or hostile ones, and unsupported types. The sandbox seen from the inside (files, registry, programs, memory and network must be refused), readers that misbehave, disk space. All but the `.rpa` and sandbox parts needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
+- archives (`ArchiveTest.cpp`): every format with accented, Japanese, Korean and emoji names, passwords, hostile entry names, damaged files, Internet mark, undo. `.rpa` archives made with Python, damaged or hostile ones, and unsupported types. The sandbox seen from the inside (files, registry, programs, memory and network must be refused), readers that misbehave, disk space. Pictures inside `.rpa`, `.zip` and solid `.7z` archives: read, decoded and reduced; damaged and oversized ones; readers and decoders that misbehave; the decoder's sandbox seen from the inside. All but the `.rpa` and sandbox parts needs 7-Zip; the WinRAR checks are skipped, with a message, if it is missing
 - folder comparison and synchronization, mirror and undo, unreadable folders, junctions, files that change in between, media columns, scripts run from folders with unusual names (`SyncTest.cpp`)
 - batch rename: rules, conflicts, swaps and chains of names, folders with their content, cancellation, undo (`RenameTest.cpp`)
 - views per folder, address bar, placement of the Photos view, pictures and their orientation, damaged context-menu messages (`ViewTest.cpp`)
@@ -440,7 +442,7 @@ src/
                       name matching (wildcards/regex), drive query, folder size
   DragDrop.*          drop target (delegates to the Shell) and drag source
   Preview.*           preview pane (images via WIC, text, out-of-process preview handlers)
-  Thumbnails.*        background thumbnail loader
+  Thumbnails.*        background thumbnail loader, also for pictures inside archives
   IconLoader.*        background loader of the icons that belong to a single file
   WorkQueue.h         worker threads shared by these two loaders, most recent request first
   Sorting.*           columns and sort order, detection of an unchanged listing
@@ -471,7 +473,7 @@ src/
   ExplorerTools.cpp   main window commands that use other programs or secondary windows
   Tools.*             finds and starts 7-Zip, WinRAR, Notepad++ and Notepad
   Archive.*           lists, extracts and creates archives (the only file that uses bit7z)
-  ArchiveHost.*       sandboxed process that reads archives, and the checks of what it sends
+  ArchiveHost.*       sandboxed processes that read archives and decode their pictures, and the checks of what they send
   SevenZipReader.*    reads archives with 7z.dll, in the sandboxed process
   HelperProcess.*     messages and start of the two helper processes
   RpaArchive.*        reads the index of Ren'Py archives (.rpa): zlib and pickle, without any library
@@ -542,6 +544,7 @@ Delete the key to reset everything.
   - It only receives the archive as an open read-only handle, and one temporary file for `.tar.gz`. Other parts of a multi-part archive are given on request, only if their name follows from that of the archive.
   - It sends back a list and bytes. The window's process checks every message as if the reader were hostile, chooses every path and writes every file. `tests/HostFuzz.cpp` attacks these checks with random data.
   - If the sandbox cannot start, the archive is not opened: it is never read outside of it. Windows refuses to start a sandbox from some places, such as a network share: a copy of the program in the temporary folder is then used, and removed at exit. Starting from a USB drive has not been tested.
+  - **Pictures inside archives** are read by that sandbox into memory (never onto the disk), up to 32 MB each, then decoded by a third process (`/picturehost`). Windows' decoders need COM and parts of the registry, which the stricter sandbox refuses; this one is an ordinary AppContainer, like the apps of the Microsoft Store, without any capability, in a job object, with the same mitigations. It can read parts of the registry, but cannot open your files, write to the registry, use the network or start a program. It gets one picture at a time and sends back only its pixels, at most 2048 × 2048 and 4 megapixels. The window's process checks their size before it draws them. A decoder that stays silent for 10 seconds is stopped, and one that keeps failing is not started again for that archive.
   - **What it does not cover:** the creation of archives (7-Zip then reads your own files, inside Native Explorer), the commands of 7-Zip and WinRAR, what you do with the extracted files, and flaws of Windows itself.
 - **`7z.dll`** is loaded by absolute path from the folder of the installed 7-Zip, only when an archive is used. **Keep 7-Zip up to date** all the same.
 - **Internet access:** the only connections that the program makes by itself are those of the weekly version check, off until you accept it. It sends one HTTPS request to `github.com/ip7z/7zip` for 7-Zip and one to the winget catalog on `api.github.com` for WinRAR, each only if the program is installed, without cookies, credentials or any information about you or your files. GitHub sees your IP address. Only version numbers are read from the answers.
@@ -564,7 +567,7 @@ Delete the key to reset everything.
 - Which videos play depends on Windows and its extensions (WebM, VP9, AV1, HEVC, MPEG-2). The "N" editions of Windows need the *Media Feature Pack*. In the Photos view, videos larger than 4K keep their still thumbnail.
 - Recent versions of Windows have no decoder for Dolby (AC-3, E-AC-3) and DTS sound: such videos, often `.mkv`, play without sound, with a note under the picture.
 - While a video plays, the folder it is in cannot be renamed or moved: select another item first.
-- The Photos view and the large preview are not available inside archives.
+- The large preview is not available inside archives, and the Photos view does not play animations or videos there.
 - Ren'Py archives (`.rpa`): types RPA-2.0 and RPA-3.0 only, and they cannot be created. The format stores no dates.
 - Archives cannot be modified in place, and archives that 7-Zip or WinRAR creates from its own dialog are not recorded for Ctrl+Z.
 

@@ -104,6 +104,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (argc > 1 && wcscmp(argv[1], kArchiveHostArg) == 0) {
             return RunArchiveHost(argc, argv);
         }
+        if (argc > 1 && wcscmp(argv[1], kPictureHostArg) == 0) {
+            return RunPictureHost(argc, argv);
+        }
         LocalFree(argv);
     }
     HRESULT hr = OleInitialize(nullptr);

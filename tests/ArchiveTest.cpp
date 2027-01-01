@@ -15,7 +15,9 @@
 #include <map>
 #include <thread>
 #include <tlhelp32.h>
+#include <shlwapi.h>
 #include <userenv.h>
+#include <wincodec.h>
 #include <winsock2.h>
 
 static ExternalTools g_tools;
@@ -971,6 +973,241 @@ static void TestSandbox() {
     CHECK(refused, L"cut messages refused");
 }
 
+// A picture of one color, encoded by Windows (container: GUID_ContainerFormatPng, Jpeg…).
+static std::string EncodePicture(UINT width, UINT height, DWORD bgra, REFGUID container) {
+    IWICImagingFactory* factory = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    IStream* stream = nullptr;
+    std::string out;
+    std::vector<DWORD> pixels(static_cast<size_t>(width) * height, bgra);
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+        SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) && SUCCEEDED(factory->CreateEncoder(container, nullptr, &encoder)) &&
+        SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+        SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height)) &&
+        SUCCEEDED(frame->SetPixelFormat(&format))) {
+        IWICBitmap* bitmap = nullptr;
+        if (SUCCEEDED(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGRA, width * 4,
+                                                      static_cast<UINT>(pixels.size() * 4), reinterpret_cast<BYTE*>(pixels.data()),
+                                                      &bitmap)) &&
+            SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit())) {
+            HGLOBAL memory = nullptr;
+            GetHGlobalFromStream(stream, &memory);
+            STATSTG stat{};
+            stream->Stat(&stat, STATFLAG_NONAME);
+            out.assign(static_cast<const char*>(GlobalLock(memory)), static_cast<size_t>(stat.cbSize.QuadPart));
+            GlobalUnlock(memory);
+        }
+        if (bitmap) {
+            bitmap->Release();
+        }
+    }
+    for (IUnknown* u : std::initializer_list<IUnknown*>{frame, encoder, stream, factory}) {
+        if (u) {
+            u->Release();
+        }
+    }
+    return out;
+}
+
+// Channels within a few steps of each other (JPEG is not exact).
+static bool NearColor(const DecodedPicture& p, DWORD bgra) {
+    if (p.pixels.size() < 4) {
+        return false;
+    }
+    const BYTE* c = p.pixels.data() + (p.pixels.size() / 8) * 4;  // a pixel in the middle
+    for (int k = 0; k < 4; ++k) {
+        if (abs(static_cast<int>(c[k]) - static_cast<int>((bgra >> (8 * k)) & 0xFF)) > 8) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Pictures inside archives: read by the archive reader, decoded by the picture decoder.
+static void TestPictures() {
+    wprintf(L"[Pictures inside archives]\n");
+    const std::wstring dir = Dir(L"pictures");
+    const DWORD red = 0xFFFF0000;
+    const DWORD blue = 0xFF0000FF;
+    const std::string png = EncodePicture(400, 200, red, GUID_ContainerFormatPng);
+    const std::string jpg = EncodePicture(100, 300, blue, GUID_ContainerFormatJpeg);
+    CHECK(!png.empty() && !jpg.empty(), L"test pictures made");
+    std::string bomb = png;  // a valid picture, too large to be read
+    bomb.resize(static_cast<size_t>(kMaxPictureBytes) + 1, '\0');
+    const std::vector<std::pair<std::string, std::string>> content = {
+        {"red.png", png}, {"blue.jpg", jpg}, {"broken.png", png.substr(0, 60)}, {"bomb.png", bomb}, {"notes.txt", "text"}};
+
+    std::vector<std::wstring> archives = {JoinPath(dir, L"p.rpa")};
+    WriteBytes(archives[0], RpaOf(content));
+    if (!g_tools.sevenZipDll.empty()) {
+        archives.push_back(JoinPath(dir, L"p.zip"));
+        WriteZip(archives.back(), content);
+        // A "solid" 7z, made by 7-Zip itself.
+        const std::wstring files = Dir(L"pictures\\files");
+        for (const auto& [name, data] : content) {
+            WriteBytes(JoinPath(files, std::wstring(name.begin(), name.end())), data);
+        }
+        ArcJobRequest r;
+        r.kind = ArcJobKind::Create;
+        r.sources = {JoinPath(files, L"red.png"), JoinPath(files, L"blue.jpg"), JoinPath(files, L"broken.png"),
+                     JoinPath(files, L"bomb.png"), JoinPath(files, L"notes.txt")};
+        r.destDir = dir;
+        r.baseName = L"p";
+        r.extension = L".7z";
+        archives.push_back(Job(r)->created);
+    }
+    for (const auto& archive : archives) {
+        const std::wstring label = PathFindExtensionW(archive.c_str());
+        ArcProgress progress;
+        ArchiveHostClient client(progress);
+        ArcError e = client.Open(g_tools.sevenZipDll, archive, {}, 0);
+        CHECK(e.Ok() && client.Entries().size() == content.size(), (label + L": listed").c_str());
+        std::map<std::wstring, std::uint32_t> index;
+        std::vector<std::uint32_t> all;
+        for (std::uint32_t i = 0; i < client.Entries().size(); ++i) {
+            index[client.Entries()[i].path] = i;
+            all.push_back(i);
+        }
+        std::map<std::uint32_t, std::vector<BYTE>> fetched;
+        for (int round = 0; round < 2 && e.Ok(); ++round) {  // the same reader serves several requests
+            fetched.clear();
+            e = client.Fetch(all, [&](std::uint32_t i, std::vector<BYTE>& bytes) { fetched[i] = std::move(bytes); });
+        }
+        const auto same = [&](const wchar_t* name, const std::string& data) {
+            const auto f = fetched.find(index[name]);
+            return f != fetched.end() && std::string(f->second.begin(), f->second.end()) == data;
+        };
+        CHECK(e.Ok() && same(L"red.png", png) && same(L"blue.jpg", jpg) && same(L"notes.txt", "text") &&
+                  fetched.find(index[L"bomb.png"]) == fetched.end(),
+              (label + L": entries read into memory, twice; the one over the limit left out").c_str());
+        std::vector<std::uint32_t> one = {index[L"blue.jpg"]};
+        fetched.clear();
+        e = client.Fetch(one, [&](std::uint32_t i, std::vector<BYTE>& bytes) { fetched[i] = std::move(bytes); });
+        CHECK(e.Ok() && fetched.size() == 1 && same(L"blue.jpg", jpg), (label + L": one entry alone").c_str());
+
+        PictureHostClient decoder(progress);
+        DecodedPicture p;
+        bool ok = decoder.Decode({png.begin(), png.end()}, L".png", 192, 192, &p);
+        CHECK(ok && p.width == 192 && p.height == 96 && p.pixels.size() == 192 * 96 * 4 && NearColor(p, red),
+              (label + L": PNG decoded, reduced to the box").c_str());
+        ok = decoder.Decode({jpg.begin(), jpg.end()}, L".jpg", 768, 192, &p);
+        CHECK(ok && p.width == 64 && p.height == 192 && NearColor(p, blue), (label + L": JPEG decoded").c_str());
+        ok = decoder.Decode({png.begin(), png.begin() + 60}, L".png", 192, 192, &p);
+        CHECK(!ok && p.pixels.empty(), (label + L": damaged picture: none").c_str());
+        ok = decoder.Decode({png.begin(), png.end()}, L".png", 4096, 192, &p);
+        CHECK(!ok, (label + L": box too large: refused").c_str());
+        ok = decoder.Decode({png.begin(), png.end()}, L".png", 1000, 1000, &p);
+        CHECK(ok && p.width == 400 && p.height == 200, (label + L": never enlarged").c_str());
+    }
+    if (g_fail) {
+        return;
+    }
+
+    // Reader that misbehaves: the client stops it, in time.
+    g_testPictureSilenceMs = 1000;
+    g_testPictureBatchMs = 3000;
+    const std::wstring archive = archives[0];
+    const struct {
+        std::uint32_t mode;
+        bool ok;
+        const wchar_t* label;
+    } readers[] = {
+        {30, true, L"correct reader"}, {31, false, L"more data than announced"}, {32, false, L"entries out of order"},
+        {33, false, L"silent"}, {34, false, L"endless progress"}, {35, true, L"correct twice"},
+        {36, false, L"entry not asked for"}, {37, false, L"data before any entry"},
+    };
+    for (const auto& r : readers) {
+        g_testReader = r.mode;
+        ArcError e;
+        std::vector<std::wstring> got;
+        const ULONGLONG start = GetTickCount64();
+        {
+            ArcProgress progress;
+            ArchiveHostClient client(progress);
+            e = client.Open({}, archive, {}, 0);
+            for (int round = 0; round < (r.mode == 35 ? 2 : 1) && e.Ok(); ++round) {
+                e = client.Fetch({0, 1}, [&](std::uint32_t i, std::vector<BYTE>& bytes) {
+                    got.push_back(std::to_wstring(i) + L":" + std::wstring(bytes.begin(), bytes.end()));
+                });
+            }
+        }  // a correct reader is ended here; the others already are
+        const ULONGLONG time = GetTickCount64() - start;
+        const bool expected = r.ok ? e.Ok() && got.size() == (r.mode == 35 ? 2u : 1u) && got[0] == L"0:aaaa"
+                                   : !e.Ok() && (r.mode != 31 || got.empty());
+        CHECK(expected && time < 5000 && Children() == 0, (std::wstring(L"hostile reader: ") + r.label).c_str());
+    }
+    g_testReader = 0;
+
+    // Decoder that misbehaves.
+    const struct {
+        std::uint32_t mode;
+        const wchar_t* label;
+    } decoders[] = {{1, L"larger than asked"}, {2, L"fewer pixels than announced"}, {3, L"silent"}, {4, L"crash"}};
+    for (const auto& d : decoders) {
+        g_testDecoder = d.mode;
+        ArcProgress progress;
+        PictureHostClient decoder(progress);
+        DecodedPicture p;
+        const ULONGLONG start = GetTickCount64();
+        const bool ok = decoder.Decode({png.begin(), png.end()}, L".png", 64, 64, &p);
+        const ULONGLONG time = GetTickCount64() - start;
+        g_testDecoder = 0;
+        const bool after = decoder.Decode({png.begin(), png.end()}, L".png", 64, 64, &p);  // started again
+        CHECK(!ok && time < 3000 && after && p.width == 64, (std::wstring(L"hostile decoder: ") + d.label).c_str());
+    }
+    {
+        ArcProgress progress;
+        PictureHostClient decoder(progress);
+        DecodedPicture p;
+        g_testDecoder = 4;
+        for (int i = 0; i < 4; ++i) {
+            decoder.Decode({png.begin(), png.end()}, L".png", 64, 64, &p);
+        }
+        g_testDecoder = 0;
+        CHECK(!decoder.Decode({png.begin(), png.end()}, L".png", 64, 64, &p), L"decoder that keeps crashing: given up");
+    }
+
+    g_testPictureSilenceMs = kPictureSilenceMs;
+    g_testPictureBatchMs = kPictureBatchMs;
+
+    // The decoder's sandbox, seen from the inside.
+    const std::wstring secret = JoinPath(dir, L"secret.txt");
+    WriteBytes(secret, "secret");
+    WSADATA wsa{};
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    const SOCKET server = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof(address);
+    bind(server, reinterpret_cast<const sockaddr*>(&address), size);
+    listen(server, 5);
+    getsockname(server, reinterpret_cast<sockaddr*>(&address), &size);
+    g_testReaderText = secret + L"|" + std::to_wstring(GetCurrentProcessId()) + L"|" + std::to_wstring(ntohs(address.sin_port));
+    g_testDecoder = 5;
+    {
+        ArcProgress progress;
+        PictureHostClient decoder(progress);
+        DecodedPicture p;
+        g_testPictureSilenceMs = 60000;  // the blocked network connection takes about 20 s to fail
+        const bool ok = decoder.Decode({png.begin(), png.end()}, L".png", 64, 64, &p);
+        g_testPictureSilenceMs = kPictureSilenceMs;
+        DWORD reached = ~0u;
+        if (ok && p.pixels.size() == 4) {
+            memcpy(&reached, p.pixels.data(), 4);
+        }
+        // Reading the registry (8) is allowed: the decoders need it. Nothing else.
+        CHECK(ok && (reached & ~8u) == 0,
+              (L"decoder: files, programs, other processes, executable memory, network all refused: " + std::to_wstring(reached)).c_str());
+    }
+    g_testDecoder = 0;
+    closesocket(server);
+    CHECK(!Exists(secret + L".new") && ReadBytes(secret) == "secret", L"nothing changed by the decoder");
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\NativeExplorerTest");
+}
+
 // What the writer restores, and archives in several parts.
 static void TestDetails(const std::wstring& src) {
     wprintf(L"[Dates, attributes, solid and multi-part archives]\n");
@@ -1046,6 +1283,9 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 1 && wcscmp(argv[1], kArchiveHostArg) == 0) {
         return RunArchiveHost(argc, argv);
     }
+    if (argc > 1 && wcscmp(argv[1], kPictureHostArg) == 0) {
+        return RunPictureHost(argc, argv);
+    }
     setlocale(LC_ALL, ".UTF8");
     SetConsoleOutputCP(CP_UTF8);
     if (argc < 2) {
@@ -1058,6 +1298,7 @@ int wmain(int argc, wchar_t** argv) {
     TestNames();
     TestRpa();
     TestSandbox();
+    TestPictures();
     if (g_tools.sevenZipDll.empty()) {
         wprintf(L"  SKIPPED: 7-Zip is not installed, other archives are not tested\n");
     } else {

@@ -173,6 +173,7 @@ struct MenuTarget {
 
 inline constexpr UINT_PTR kTimerAutoRefresh = 3;
 inline constexpr UINT_PTR kTimerMenu = 9;
+inline constexpr int kTreeDropPane = 2;  // "pane" number of the tree's drop target
 
 inline constexpr wchar_t kRegKey[] = L"Software\\NativeExplorer";
 
@@ -203,6 +204,7 @@ public:
     // IFileDropHost
     HWND Window() const override { return hwnd_; }
     std::wstring DropDirectory(int pane, POINT screenPt) override;
+    std::wstring TreeDropDirectory(POINT screenPt);
     void DropLeave(int pane) override;
     void DropCompleted(int pane) override;
 
@@ -338,6 +340,7 @@ private:
     // Photos view (PhotoOwner)
     PhotoItem PhotoAt(int pane, int index) override;
     std::wstring PhotoPath(int pane, int index) override;
+    std::wstring PhotoArchive(int pane) override;
     int PhotoIcon(int pane, int index) override;
     void PhotoClicked(int pane) override { SetActivePane(pane, false); }
     void PhotoOpen(int pane) override;
@@ -392,6 +395,12 @@ private:
                           int kind, int icon, HTREEITEM insertAfter = TVI_LAST);
     void PopulateTreeChildren(HTREEITEM item);
     void OnTreeChildren(LPARAM lParam);
+    void MergeTreeChildren(HTREEITEM item, const std::vector<std::pair<std::wstring, std::wstring>>& dirs);
+    void RefreshTreeNode(HTREEITEM item);
+    void NoteTreeChange(LONG event, const std::wstring& path);
+    void RefreshTreeFolders();
+    bool TreeShows(const std::wstring& path) const;
+    std::vector<std::wstring> TreeWatchDirs() const;
     void SyncTreeToPath(const std::wstring& path);
     HTREEITEM FindChildByPath(HTREEITEM parent, const std::wstring& path);
     std::wstring TreeItemPath(HTREEITEM item) const;
@@ -510,6 +519,10 @@ private:
     bool thumbRedrawPending_ = false;
     bool treeVisible_ = true;
     HWND tree_ = nullptr;
+    IDropTarget* treeDropTarget_ = nullptr;
+    HTREEITEM treeDropItem_ = nullptr;      // folder under the pointer during a drag
+    ULONGLONG treeDropSince_ = 0;           // since when: opened after a moment
+    ULONGLONG treeDropScrolled_ = 0;        // last automatic scroll
     HWND tooltip_ = nullptr;
     PreviewHost preview_;
     Pane panes_[2];
@@ -566,6 +579,8 @@ private:
     ULONG notifyId_ = 0;
     std::vector<std::wstring> watched_;    // folders of the tabs
     std::vector<std::wstring> ancestors_;  // their parents: only to know when one of them disappears
+    std::vector<std::wstring> treeWatched_;      // expanded folders of the tree (local drives)
+    std::vector<std::wstring> treeRefreshDirs_;  // tree folders whose subfolders changed (kTimerTreeRefresh)
     HTREEITEM pendingTreeNav_ = nullptr;
     HWND lastFocus_ = nullptr;  // control to refocus when the window is reactivated
     bool closePrompt_ = false;  // "close when the operations finish?" prompt is open

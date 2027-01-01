@@ -266,6 +266,7 @@ PhotoView::Thumb& PhotoView::ThumbFor(int index, const PhotoItem& item, int heig
         r.pane = pane_;
         r.epoch = epoch_;
         r.path = owner_->PhotoPath(pane_, index);
+        r.archive = owner_->PhotoArchive(pane_);
         r.key = item.key;
         r.size = t.asked;
         r.isDir = item.isDir;
@@ -826,7 +827,8 @@ int PhotoView::PlayCandidate() const {
         const RECT cell = ItemRect(i);
         RECT common{};
         const PhotoItem item = owner_->PhotoAt(pane_, i);
-        return IntersectRect(&common, &cell, &rc) && item.media && !item.cloud && (MayBeAnimated(item.name) || IsVideoFile(item.name));
+        return IntersectRect(&common, &cell, &rc) && item.media && !item.cloud && !item.noPlay &&
+               (MayBeAnimated(item.name) || IsVideoFile(item.name));
     };
     if (plays(hot_)) {
         return hot_;

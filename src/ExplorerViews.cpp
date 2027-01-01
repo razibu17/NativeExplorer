@@ -203,8 +203,7 @@ void ExplorerWindow::UpdateQuickView() {
 void ExplorerWindow::UpdatePhotos(int paneIndex) {
     Pane& p = panes_[paneIndex];
     // An empty list shows its message (empty folder, loading, error).
-    const bool show = p.Cur().look.view == ViewMode::Photos && p.Cur().archive.empty() && IsWindowVisible(p.list) &&
-                      ListView_GetItemCount(p.list) > 0;
+    const bool show = p.Cur().look.view == ViewMode::Photos && IsWindowVisible(p.list) && ListView_GetItemCount(p.list) > 0;
     if (show && p.photos.Shown()) {
         p.photos.Reload();
     } else {
@@ -230,6 +229,9 @@ int ExplorerWindow::HitItem(int paneIndex, POINT client) const {
 
 void ExplorerWindow::EditItemName(int paneIndex, int index) {
     Pane& p = panes_[paneIndex];
+    if (BlockedInArchive(p.Cur())) {
+        return;
+    }
     if (p.photos.Shown()) {
         p.photos.EditName(index);
     } else {
@@ -248,6 +250,15 @@ PhotoItem ExplorerWindow::PhotoAt(int pane, int index) {
     item.name = f.name;
     item.key = MediaKey(f);
     item.isDir = f.isDir;
+    if (!t.archive.empty()) {
+        // Inside an archive: the pictures, read by the archive reader (see ThumbnailLoader). Videos keep their icon.
+        item.media = !f.isDir && IsPictureFile(f.name);
+        item.thumbnail = item.media;
+        item.noPlay = true;
+        item.dimmed = (f.attributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+        item.target = index == p.dropHighlight;
+        return item;
+    }
     item.media = !f.isDir && IsMediaFile(f.name);
     item.video = item.media && IsVideoFile(f.name);
     item.durationMs = f.durationMs;
@@ -263,6 +274,10 @@ PhotoItem ExplorerWindow::PhotoAt(int pane, int index) {
 int ExplorerWindow::PhotoIcon(int pane, int index) {
     const auto& items = panes_[pane].Cur().viewItems;
     return index >= 0 && index < static_cast<int>(items.size()) ? SystemIcon(items[static_cast<size_t>(index)]) : -1;
+}
+
+std::wstring ExplorerWindow::PhotoArchive(int pane) {
+    return panes_[pane].Cur().archive;
 }
 
 std::wstring ExplorerWindow::PhotoPath(int pane, int index) {

@@ -1,6 +1,13 @@
 #include "Thumbnails.h"
 
+#include "ArchiveHost.h"
+#include "PictureLoader.h"
 #include "ShellOps.h"
+#include "Tools.h"
+
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
 
 namespace {
 
@@ -196,10 +203,267 @@ std::unique_ptr<ThumbResult> ResultOf(const ThumbRequest& request) {
     return result;
 }
 
+// The cell of a picture decoded by the picture decoder (straight BGRA rows, top-down).
+HBITMAP CellFromPixels(const DecodedPicture& picture, int size, bool natural) {
+    if (picture.pixels.empty()) {
+        return nullptr;
+    }
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = static_cast<LONG>(picture.width);
+    bi.bmiHeader.biHeight = -static_cast<LONG>(picture.height);
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP src = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!src || !bits) {
+        if (src) {
+            DeleteObject(src);
+        }
+        return nullptr;
+    }
+    memcpy(bits, picture.pixels.data(), picture.pixels.size());  // checked by PictureHostClient: width x height x 4
+    HBITMAP cell = ComposeCell(src, size, natural);
+    DeleteObject(src);
+    return cell;
+}
+
+std::wstring LowerPath(std::wstring s) {
+    CharLowerBuffW(s.data(), static_cast<DWORD>(s.size()));
+    return s;
+}
+
 }  // namespace
+
+// --- Pictures inside archives ----------------------------------------------------------------------------------
+
+// One thread per pane. It keeps the reader of the archive shown and a picture decoder, asks the reader for pictures
+// by small groups in the order of the archive (a "solid" archive is then decompressed only once), has the decoder
+// turn them into pixels, and closes both after a minute without requests. A reader that stops (crash, time limit)
+// is restarted twice without the picture it was on; then the archive keeps its icons.
+class ArchivePictures {
+public:
+    explicit ArchivePictures(HWND notify) : state_(std::make_shared<State>()) {
+        state_->notify = notify;
+        auto* arg = new std::shared_ptr<State>(state_);
+        thread_ = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, Run, arg, 0, nullptr));
+        if (!thread_) {
+            delete arg;
+        }
+    }
+    ~ArchivePictures() { Stop(); }
+    ArchivePictures(const ArchivePictures&) = delete;
+    ArchivePictures& operator=(const ArchivePictures&) = delete;
+
+    void Push(ThumbRequest request) {
+        std::unique_ptr<ThumbResult> dropped;
+        {
+            const std::lock_guard<std::mutex> lock(state_->lock);
+            state_->queue.push_back(std::move(request));
+            if (state_->queue.size() > kMaxQueued) {
+                // Scrolled off screen long ago: reported, to be asked again if it comes back.
+                dropped = ResultOf(state_->queue.front());
+                dropped->dropped = true;
+                state_->queue.pop_front();
+            }
+        }
+        state_->wake.notify_one();
+        if (dropped) {
+            PostResult(state_->notify, std::move(dropped));
+        }
+    }
+
+    void Cancel() {
+        const std::lock_guard<std::mutex> lock(state_->lock);
+        state_->queue.clear();
+    }
+
+    void Stop() {
+        if (!thread_) {
+            return;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(state_->lock);
+            state_->stop = true;
+            state_->queue.clear();
+        }
+        state_->progress.cancel = true;  // ends the reader at once
+        state_->wake.notify_one();
+        WaitForSingleObject(thread_, 5000);  // an archive on a share that does not answer: the thread ends later
+        CloseHandle(thread_);
+        thread_ = nullptr;
+    }
+
+private:
+    static constexpr size_t kMaxQueued = 256;
+    static constexpr size_t kBatch = 8;
+    static constexpr DWORD kIdleMs = 60000;
+    static constexpr int kRestarts = 2;
+
+    struct State {
+        HWND notify = nullptr;
+        std::mutex lock;
+        std::condition_variable wake;
+        std::deque<ThumbRequest> queue;
+        bool stop = false;
+        ArcProgress progress;
+    };
+
+    struct Reader {
+        std::wstring archive;
+        std::unique_ptr<ArchiveHostClient> client;
+        std::unique_ptr<PictureHostClient> decoder;  // one per archive: nothing remains from one to the next
+        std::unordered_map<std::wstring, std::uint32_t> entries;  // lower-case place in the archive -> entry
+        int restarts = 0;
+        bool unusable = false;  // cannot be read (password, damaged, no 7-Zip…) or its reader keeps stopping
+
+        void Open(ArcProgress& progress) {
+            if (!decoder) {
+                decoder = std::make_unique<PictureHostClient>(progress);
+            }
+            client = std::make_unique<ArchiveHostClient>(progress);
+            if (!client->Open(DetectTools().sevenZipDll, archive, L"", 0).Ok()) {
+                client.reset();
+                unusable = true;
+                return;
+            }
+            entries.clear();
+            const auto& raw = client->Entries();
+            for (size_t i = 0; i < raw.size(); ++i) {
+                std::wstring safe;
+                if (!raw[i].isDir && !raw[i].link && SafeEntryPath(raw[i].path, &safe)) {
+                    entries.emplace(LowerPath(std::move(safe)), static_cast<std::uint32_t>(i));
+                }
+            }
+        }
+    };
+
+    static unsigned __stdcall Run(void* arg) {
+        const std::shared_ptr<State> state = *static_cast<std::shared_ptr<State>*>(arg);
+        delete static_cast<std::shared_ptr<State>*>(arg);
+        Reader reader;
+        for (;;) {
+            std::vector<ThumbRequest> batch;
+            {
+                std::unique_lock<std::mutex> lock(state->lock);
+                const bool woken = state->wake.wait_for(lock, std::chrono::milliseconds(kIdleMs),
+                                                        [&] { return state->stop || !state->queue.empty(); });
+                if (state->stop) {
+                    break;
+                }
+                if (!woken) {
+                    reader = Reader();  // nothing to do for a while: the reader is closed
+                    continue;
+                }
+                // The most recent request decides the archive and the size; the others of the same kind come along.
+                const ThumbRequest& first = state->queue.back();
+                const std::wstring archive = first.archive;
+                const int size = first.size;
+                const bool natural = first.natural;
+                for (auto it = state->queue.end(); it != state->queue.begin() && batch.size() < kBatch;) {
+                    --it;
+                    if (EqualsPath(it->archive, archive) && it->size == size && it->natural == natural) {
+                        batch.push_back(std::move(*it));
+                        it = state->queue.erase(it);
+                    }
+                }
+            }
+            Serve(*state, reader, batch);
+        }
+        return 0;
+    }
+
+    static void Serve(State& state, Reader& reader, std::vector<ThumbRequest>& batch) {
+        const ThumbRequest& first = batch.front();
+        if (!EqualsPath(reader.archive, first.archive)) {
+            reader = Reader();
+            reader.archive = first.archive;
+            reader.Open(state.progress);
+        }
+        // Entries asked for, in the order of the archive.
+        std::vector<std::pair<std::uint32_t, size_t>> wanted;  // entry, request
+        for (size_t k = 0; k < batch.size(); ++k) {
+            const ThumbRequest& r = batch[k];
+            const bool inside = r.path.size() > r.archive.size() + 1 && r.path[r.archive.size()] == L'\\' &&
+                                EqualsPath(r.path.substr(0, r.archive.size()), r.archive);
+            const auto found = inside && reader.client && IsPictureFile(r.path)
+                                   ? reader.entries.find(LowerPath(r.path.substr(r.archive.size() + 1)))
+                                   : reader.entries.end();
+            if (found == reader.entries.end()) {
+                PostResult(state.notify, ResultOf(r));  // no thumbnail: the icon stays
+            } else {
+                wanted.emplace_back(found->second, k);
+            }
+        }
+        std::sort(wanted.begin(), wanted.end());
+        std::vector<std::uint32_t> indices;
+        for (const auto& [entry, k] : wanted) {
+            if (indices.empty() || indices.back() != entry) {
+                indices.push_back(entry);
+            }
+        }
+        // The box of the pictures, within what one answer of the reader may hold.
+        UINT w = static_cast<UINT>(std::clamp(first.natural ? first.size * kNaturalWidth : first.size, 1, 4096));
+        UINT h = static_cast<UINT>(std::clamp(first.size, 1, 4096));
+        while (w > kMaxPictureBox || h > kMaxPictureBox || static_cast<std::uint64_t>(w) * h > kMaxPicturePixels) {
+            w = std::max(1u, w * 3 / 4);
+            h = std::max(1u, h * 3 / 4);
+        }
+        size_t answered = 0;  // in "wanted"
+        const auto answer = [&](std::uint32_t entry, const DecodedPicture* picture) {
+            for (; answered < wanted.size() && wanted[answered].first <= entry; ++answered) {
+                const ThumbRequest& r = batch[wanted[answered].second];
+                auto result = ResultOf(r);
+                if (picture && wanted[answered].first == entry) {
+                    result->bitmap = CellFromPixels(*picture, r.size, r.natural);
+                }
+                PostResult(state.notify, std::move(result));
+            }
+        };
+        const ArcError e =
+            indices.empty() ? ArcError{} : reader.client->Fetch(indices, [&](std::uint32_t entry, std::vector<BYTE>& bytes) {
+                DecodedPicture picture;
+                const auto& name = reader.client->Entries()[entry].path;
+                const bool decoded = reader.decoder->Decode(bytes, PathFindExtensionW(name.c_str()), w, h, &picture);
+                answer(entry, decoded ? &picture : nullptr);
+            });
+        if (!e.Ok() && !state.progress.cancel) {
+            if (answered < wanted.size()) {
+                // The reader stopped on this picture: it is not tried again, the others are asked for again.
+                const std::uint32_t bad = wanted[answered].first;
+                answer(bad, nullptr);
+                const std::lock_guard<std::mutex> lock(state.lock);
+                for (size_t k = answered; k < wanted.size(); ++k) {
+                    state.queue.push_back(batch[wanted[k].second]);
+                }
+                answered = wanted.size();
+            }
+            reader.client.reset();
+            reader.entries.clear();
+            if (++reader.restarts > kRestarts) {
+                reader.unusable = true;
+            } else {
+                reader.Open(state.progress);
+            }
+        }
+        answer(0xFFFFFFFF, nullptr);  // the others cannot be read
+    }
+
+    std::shared_ptr<State> state_;
+    HANDLE thread_ = nullptr;
+};
+
+ThumbnailLoader::ThumbnailLoader() = default;
+ThumbnailLoader::~ThumbnailLoader() = default;
 
 bool ThumbnailLoader::Start(HWND notify) {
     hwnd_ = notify;
+    for (auto& a : archives_) {
+        if (!a) {
+            a = std::make_unique<ArchivePictures>(notify);
+        }
+    }
     return queue_.Start(kThreads, [notify](const ThumbRequest& request) {
         auto result = ResultOf(request);
         result->bitmap = MakeThumbnail(request);
@@ -207,7 +471,22 @@ bool ThumbnailLoader::Start(HWND notify) {
     });
 }
 
+void ThumbnailLoader::Stop() {
+    queue_.Stop();
+    for (auto& a : archives_) {
+        if (a) {
+            a->Stop();
+        }
+    }
+}
+
 void ThumbnailLoader::Request(ThumbRequest request) {
+    if (!request.archive.empty()) {
+        if (request.pane >= 0 && request.pane < 2 && archives_[request.pane]) {
+            archives_[request.pane]->Push(std::move(request));
+        }
+        return;
+    }
     if (const auto old = queue_.Push(std::move(request))) {
         // Item scrolled off screen long ago: report it so that it is requested again.
         auto dropped = ResultOf(*old);
@@ -218,4 +497,7 @@ void ThumbnailLoader::Request(ThumbRequest request) {
 
 void ThumbnailLoader::Cancel(int pane) {
     queue_.RemoveIf([pane](const ThumbRequest& r) { return r.pane == pane; });
+    if (pane >= 0 && pane < 2 && archives_[pane]) {
+        archives_[pane]->Cancel();
+    }
 }

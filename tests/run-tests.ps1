@@ -29,7 +29,7 @@ $programs = [ordered]@{
     ViewTest    = 'FolderViews.cpp', 'Breadcrumb.cpp', 'PhotoLayout.cpp', 'PictureLoader.cpp', 'MenuHost.cpp', 'HelperProcess.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     AnimationTest = 'Animation.cpp', 'VideoSource.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
     VideoTest   = 'VideoPlayer.cpp', 'SilentVideo.cpp', 'VideoSource.cpp', 'Animation.cpp', 'PictureLoader.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
-    ArchiveTest = 'Archive.cpp', 'RpaArchive.cpp', 'ArchiveHost.cpp', 'SevenZipReader.cpp', 'HelperProcess.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
+    ArchiveTest = 'Archive.cpp', 'RpaArchive.cpp', 'ArchiveHost.cpp', 'PictureLoader.cpp', 'SevenZipReader.cpp', 'HelperProcess.cpp', 'ArchiveJobs.cpp', 'FileOps.cpp', 'RenamePlan.cpp', 'Tools.cpp', 'Hash.cpp', 'Dialogs.cpp', 'Theme.cpp', 'ShellOps.cpp', 'DateFilter.cpp', 'Sorting.cpp', 'MediaInfo.cpp', 'Lang.cpp'
 }
 # For ViewTest: a picture taken with the camera held upright (EXIF orientation 6).
 Add-Type -AssemblyName System.Drawing

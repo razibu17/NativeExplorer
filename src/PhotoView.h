@@ -16,6 +16,7 @@ struct PhotoItem {
     bool isDir = false;
     bool thumbnail = false;  // ask for one
     bool cloud = false;      // not on this computer: only a thumbnail that Windows already has
+    bool noPlay = false;     // inside an archive: the picture only, no animation or video
     bool dimmed = false;     // hidden file
     bool target = false;     // files are being dragged over this folder
     float ratio = 0;         // width / height, 0 = not known yet
@@ -28,6 +29,7 @@ class PhotoOwner {
 public:
     virtual PhotoItem PhotoAt(int pane, int index) = 0;
     virtual std::wstring PhotoPath(int pane, int index) = 0;
+    virtual std::wstring PhotoArchive(int pane) = 0;  // archive shown, if any: its pictures are read from it
     virtual int PhotoIcon(int pane, int index) = 0;  // in the system image list
     virtual void PhotoClicked(int pane) = 0;  // the pane becomes the active one
     virtual void PhotoOpen(int pane) = 0;     // double-click

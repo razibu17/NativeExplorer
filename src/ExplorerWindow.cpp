@@ -43,6 +43,8 @@ constexpr UINT_PTR kTimerFlash = 7;
 constexpr UINT_PTR kTimerDevice = 8;
 constexpr UINT_PTR kTimerPrepareMenu = 10;  // 9: kTimerMenu
 constexpr UINT_PTR kTimerWatches = 11;
+constexpr UINT_PTR kTimerTreeRefresh = 12;
+constexpr size_t kMaxTreeWatches = 64;  // expanded tree folders followed for changes
 
 constexpr int kTextSizes[] = {90, 100, 115, 130, 150, 175};  // same order as IDM_TEXT_90…175
 constexpr ULONGLONG kTypingPause = 1000;  // ms: later, the next letter starts another name
@@ -63,7 +65,8 @@ struct TreeNode {
     std::wstring path;
     int kind = kTreeFolder;
     bool populated = false;
-    bool loading = false;  // subfolders being enumerated (thread)
+    bool loading = false;     // subfolders being enumerated (thread)
+    bool refreshing = false;  // subfolders read again, to be merged with those shown
 };
 
 // Favorites shown in the tree (labels follow the GUI language).
@@ -950,6 +953,8 @@ void ExplorerWindow::CreateChildren() {
     preview_.Create(hwnd_, instance_, IDC_PREVIEW);
     CreatePane(0);
     CreatePane(1);
+    treeDropTarget_ = CreateFileDropTarget(this, kTreeDropPane);
+    RegisterDragDrop(tree_, treeDropTarget_);
 
     // Toolbar tooltips.
     tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
@@ -1410,8 +1415,15 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         bool concerned = true;
         if (lock) {
             wchar_t path[MAX_PATH * 4]{};
+            wchar_t path2[MAX_PATH * 4]{};  // renames and moves: the new name
             if (pidls && pidls[0] && SHGetPathFromIDListEx(pidls[0], path, static_cast<DWORD>(std::size(path)), GPFIDL_DEFAULT)) {
                 concerned = ConcernsTabs(event, path);
+                NoteTreeChange(event, path);
+                if (pidls[1] &&
+                    SHGetPathFromIDListEx(pidls[1], path2, static_cast<DWORD>(std::size(path2)), GPFIDL_DEFAULT)) {
+                    concerned = ConcernsTabs(event, path2) || concerned;
+                    NoteTreeChange(event, path2);
+                }
             }
             SHChangeNotification_Unlock(lock);
         }
@@ -1485,6 +1497,11 @@ LRESULT ExplorerWindow::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 p.dropTarget->Release();
                 p.dropTarget = nullptr;
             }
+        }
+        if (treeDropTarget_) {
+            RevokeDragDrop(tree_);
+            treeDropTarget_->Release();
+            treeDropTarget_ = nullptr;
         }
         if (notifyId_) {
             SHChangeNotifyDeregister(notifyId_);
@@ -2183,8 +2200,10 @@ LRESULT ExplorerWindow::OnListNotify(int paneIndex, NMHDR* hdr) {
     }
     case LVN_ODFINDITEMW: {
         auto* fi = reinterpret_cast<NMLVFINDITEMW*>(hdr);
-        if ((fi->lvfi.flags & (LVFI_STRING | LVFI_PARTIAL)) && fi->lvfi.psz) {
-            return FindItem(paneIndex, fi->iStart, fi->lvfi.psz, (fi->lvfi.flags & LVFI_PARTIAL) != 0);
+        // Typing a name in the list asks for LVFI_SUBSTRING (the start of the name), older code for LVFI_PARTIAL.
+        const UINT startOfName = LVFI_PARTIAL | LVFI_SUBSTRING;
+        if ((fi->lvfi.flags & (LVFI_STRING | startOfName)) && fi->lvfi.psz) {
+            return FindItem(paneIndex, fi->iStart, fi->lvfi.psz, (fi->lvfi.flags & startOfName) != 0);
         }
         return -1;
     }
@@ -2327,10 +2346,18 @@ LRESULT ExplorerWindow::OnTreeNotify(NMHDR* hdr) {
     case TVN_ITEMEXPANDINGW: {
         auto* tv = reinterpret_cast<NMTREEVIEWW*>(hdr);
         if (tv->action & TVE_EXPAND) {
+            const TreeNode* node = NodeOf(tree_, tv->itemNew.hItem);
+            if (node && node->populated && !(tv->itemNew.state & TVIS_EXPANDED)) {
+                // Folders closed are not followed: what changed meanwhile is read again.
+                RefreshTreeNode(tv->itemNew.hItem);
+            }
             PopulateTreeChildren(tv->itemNew.hItem);
         }
         return 0;
     }
+    case TVN_ITEMEXPANDEDW:
+        SetTimer(hwnd_, kTimerWatches, 10, nullptr);  // the folders followed change
+        return 0;
     case TVN_SELCHANGEDW: {
         if (ignoreTreeSel_) {
             return 0;
@@ -2484,6 +2511,10 @@ void ExplorerWindow::OnTimer(UINT_PTR id) {
     case kTimerWatches:
         KillTimer(hwnd_, kTimerWatches);
         UpdateWatches();
+        break;
+    case kTimerTreeRefresh:
+        KillTimer(hwnd_, kTimerTreeRefresh);
+        RefreshTreeFolders();
         break;
     case kTimerMenu:
         KillTimer(hwnd_, kTimerMenu);
@@ -3774,7 +3805,12 @@ bool ExplorerWindow::ConcernsTabs(LONG event, const std::wstring& path) const {
         return std::any_of(list.begin(), list.end(), [&](const std::wstring& d) { return EqualsPath(d, dir); });
     };
     const std::wstring parent = ParentPath(path);
-    if (listed(watched_, path) || listed(watched_, parent) || (!listed(ancestors_, path) && !listed(ancestors_, parent))) {
+    if (listed(watched_, path) || listed(watched_, parent)) {
+        return true;
+    }
+    // Neither a folder of the tabs nor one watched for another reason: unknown source, refreshed to be safe.
+    if (!listed(ancestors_, path) && !listed(ancestors_, parent) && !listed(treeWatched_, path) &&
+        !listed(treeWatched_, parent)) {
         return true;
     }
     return (event & (SHCNE_RMDIR | SHCNE_RENAMEFOLDER | SHCNE_DELETE)) != 0 &&
@@ -3796,11 +3832,16 @@ void ExplorerWindow::UpdateWatches() {
         }
     }
     std::sort(dirs.begin(), dirs.end(), [](const std::wstring& a, const std::wstring& b) { return Lower(a) < Lower(b); });
-    if (dirs.size() == watched_.size() &&
-        std::equal(dirs.begin(), dirs.end(), watched_.begin(), [](const auto& a, const auto& b) { return EqualsPath(a, b); })) {
+    const auto same = [](const std::vector<std::wstring>& a, const std::vector<std::wstring>& b) {
+        return a.size() == b.size() &&
+               std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) { return EqualsPath(x, y); });
+    };
+    std::vector<std::wstring> tree = TreeWatchDirs();
+    if (same(dirs, watched_) && same(tree, treeWatched_)) {
         return;
     }
     watched_ = dirs;
+    treeWatched_ = std::move(tree);
     // Windows reports the removal of a folder to its parent only.
     ancestors_.clear();
     const auto listed = [](const std::vector<std::wstring>& list, const std::wstring& dir) {
@@ -3817,6 +3858,11 @@ void ExplorerWindow::UpdateWatches() {
         }
     }
     dirs.insert(dirs.end(), ancestors_.begin(), ancestors_.end());
+    for (const auto& d : treeWatched_) {
+        if (!listed(dirs, d)) {
+            dirs.push_back(d);
+        }
+    }
     if (notifyId_) {
         SHChangeNotifyDeregister(notifyId_);
         notifyId_ = 0;
@@ -4346,6 +4392,7 @@ void ExplorerWindow::SetTreeVisible(bool visible) {
     if (visible) {
         SyncTreeToPath(ActiveTab().path);
     }
+    SetTimer(hwnd_, kTimerWatches, 10, nullptr);  // the tree's folders are followed only while it is shown
     InvalidateRect(btnTree_, nullptr, FALSE);
     UpdateMenuChecks();
 }
@@ -4453,9 +4500,11 @@ int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
     if (static_cast<size_t>(ImageList_GetImageCount(p.thumbList)) > std::max<size_t>(300, kMaxThumbBytes / imageBytes)) {
         ResetThumbs(paneIndex);  // caps memory on very large folders
     }
-    // Folders: the pictures they contain, on this computer's drives only.
-    const bool folder = item.isDir && p.Cur().look.view == ViewMode::Icons && OnFixedDrive(item.path);
-    if ((!item.isDir || folder) && p.Cur().archive.empty()) {
+    // Folders: the pictures they contain, on this computer's drives only. Inside an archive: its pictures only, read
+    // by the archive reader.
+    const std::wstring& archive = p.Cur().archive;
+    const bool folder = item.isDir && archive.empty() && p.Cur().look.view == ViewMode::Icons && OnFixedDrive(item.path);
+    if (archive.empty() ? !item.isDir || folder : !item.isDir && IsPictureFile(item.name)) {
         std::wstring key = MediaKey(item);
         const auto found = p.thumbMap.find(key);
         if (found == p.thumbMap.end()) {
@@ -4463,6 +4512,7 @@ int ExplorerWindow::ImageFor(int paneIndex, const FileItem& item) {
             req.pane = paneIndex;
             req.epoch = p.thumbEpoch;
             req.path = item.path;
+            req.archive = archive;
             req.size = p.thumbSize;
             req.isDir = item.isDir;
             // OneDrive & co. files not present locally: cached thumbnail only,
@@ -4932,10 +4982,16 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
     }
     const HTREEITEM item = found->second;
     TreeNode* node = NodeOf(tree_, item);
-    if (!node || node->id != r->nodeId || !node->loading) {
+    if (!node || node->id != r->nodeId || (!node->loading && !node->refreshing)) {
+        return;
+    }
+    if (!node->loading) {
+        node->refreshing = false;
+        MergeTreeChildren(item, r->dirs);
         return;
     }
     node->loading = false;
+    node->refreshing = false;  // this first answer is as recent
     static const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
     ignoreTreeSel_ = true;  // removing "Loading…" must not trigger a navigation
     SendMessageW(tree_, WM_SETREDRAW, FALSE, 0);
@@ -4967,6 +5023,163 @@ void ExplorerWindow::OnTreeChildren(LPARAM lParam) {
         const std::wstring target = treeSyncTarget_;
         SyncTreeToPath(target);  // continues descending toward the current folder
     }
+}
+
+// Subfolders read again: those that disappeared are removed, new ones inserted in their place. Those that remain
+// keep their state (expanded, their own subfolders).
+void ExplorerWindow::MergeTreeChildren(HTREEITEM item, const std::vector<std::pair<std::wstring, std::wstring>>& dirs) {
+    static const int folderIcon = GetFileIconIndex(L"", true, FILE_ATTRIBUTE_DIRECTORY);
+    std::vector<HTREEITEM> old;
+    for (HTREEITEM c = TreeView_GetChild(tree_, item); c; c = TreeView_GetNextSibling(tree_, c)) {
+        old.push_back(c);
+    }
+    std::vector<bool> kept(old.size(), false);
+    bool changed = false;
+    ignoreTreeSel_ = true;  // removing the selected folder must not trigger a navigation
+    SendMessageW(tree_, WM_SETREDRAW, FALSE, 0);
+    HTREEITEM after = TVI_FIRST;
+    for (const auto& [name, path] : dirs) {
+        HTREEITEM found = nullptr;
+        for (size_t i = 0; i < old.size() && !found; ++i) {
+            const TreeNode* n = kept[i] ? nullptr : NodeOf(tree_, old[i]);
+            if (n && n->kind == kTreeFolder && EqualsPath(n->path, path)) {
+                found = old[i];
+                kept[i] = true;
+            }
+        }
+        if (found) {
+            TVITEMW tv{};  // a change of case only keeps the same path
+            tv.mask = TVIF_TEXT | TVIF_HANDLE;
+            tv.hItem = found;
+            tv.pszText = const_cast<LPWSTR>(name.c_str());
+            TreeView_SetItem(tree_, &tv);
+            after = found;
+        } else if (HTREEITEM added = AddTreeItem(item, name, path, true, kTreeFolder, folderIcon, after)) {
+            after = added;
+            changed = true;
+        }
+    }
+    const HTREEITEM selected = TreeView_GetSelection(tree_);
+    bool lostSelection = false;
+    for (size_t i = 0; i < old.size(); ++i) {
+        if (kept[i]) {
+            continue;
+        }
+        for (HTREEITEM s = selected; s; s = TreeView_GetParent(tree_, s)) {
+            if (s == old[i]) {
+                lostSelection = true;
+            }
+        }
+        TreeView_DeleteItem(tree_, old[i]);
+        changed = true;
+    }
+    TVITEMW tv{};
+    tv.mask = TVIF_CHILDREN | TVIF_HANDLE;
+    tv.hItem = item;
+    tv.cChildren = dirs.empty() ? 0 : 1;
+    TreeView_SetItem(tree_, &tv);
+    if (lostSelection) {
+        TreeView_SelectItem(tree_, item);
+    }
+    SendMessageW(tree_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(tree_, nullptr, TRUE);
+    ignoreTreeSel_ = false;
+    if (changed) {
+        SetTimer(hwnd_, kTimerWatches, 10, nullptr);
+    }
+}
+
+void ExplorerWindow::RefreshTreeNode(HTREEITEM item) {
+    TreeNode* node = NodeOf(tree_, item);
+    if (!node || node->kind != kTreeFolder || !node->populated || node->loading || node->refreshing) {
+        return;
+    }
+    node->refreshing = ReadSubfolders(node->path, WM_TREE_CHILDREN, node->id);
+}
+
+// Notes the tree folder whose subfolders a change concerns. The folders are read again together, a little later.
+void ExplorerWindow::NoteTreeChange(LONG event, const std::wstring& path) {
+    if (!treeVisible_ || treeWatched_.empty() || path.empty()) {
+        return;
+    }
+    std::wstring dir;
+    if (event & SHCNE_UPDATEDIR) {
+        dir = path;  // its content changed, without details
+    } else if (event & (SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEFOLDER)) {
+        dir = ParentPath(path);
+    } else if (event & (SHCNE_CREATE | SHCNE_DELETE | SHCNE_RENAMEITEM)) {
+        // Sometimes reported for a folder too: one that exists now, or one the tree shows.
+        const std::wstring parent = ParentPath(path);
+        const auto watched = [&](const std::wstring& d) {
+            return std::any_of(treeWatched_.begin(), treeWatched_.end(), [&](const std::wstring& w) { return EqualsPath(w, d); });
+        };
+        if (watched(parent)) {
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            if ((attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) || TreeShows(path)) {
+                dir = parent;
+            }
+        }
+    }
+    if (dir.empty() || !std::any_of(treeWatched_.begin(), treeWatched_.end(),
+                                    [&](const std::wstring& w) { return EqualsPath(w, dir); })) {
+        return;
+    }
+    if (!std::any_of(treeRefreshDirs_.begin(), treeRefreshDirs_.end(),
+                     [&](const std::wstring& d) { return EqualsPath(d, dir); })) {
+        treeRefreshDirs_.push_back(dir);
+    }
+    if (treeRefreshDirs_.size() == 1) {
+        // Not re-armed on every event: changes that never stop must not postpone the refresh forever.
+        SetTimer(hwnd_, kTimerTreeRefresh, 200, nullptr);
+    }
+}
+
+void ExplorerWindow::RefreshTreeFolders() {
+    std::vector<std::wstring> dirs;
+    dirs.swap(treeRefreshDirs_);
+    std::vector<HTREEITEM> items;
+    for (const auto& [id, item] : treeItems_) {
+        const TreeNode* n = NodeOf(tree_, item);
+        if (n && n->kind == kTreeFolder && n->populated &&
+            std::any_of(dirs.begin(), dirs.end(), [&](const std::wstring& d) { return EqualsPath(d, n->path); })) {
+            items.push_back(item);  // the same folder can appear twice (favorites)
+        }
+    }
+    for (HTREEITEM item : items) {
+        RefreshTreeNode(item);
+    }
+}
+
+bool ExplorerWindow::TreeShows(const std::wstring& path) const {
+    return std::any_of(treeItems_.begin(), treeItems_.end(), [&](const auto& entry) {
+        const TreeNode* n = NodeOf(tree_, entry.second);
+        return n && n->kind == kTreeFolder && EqualsPath(n->path, path);
+    });
+}
+
+// Expanded folders of the tree whose subfolders are shown, on the local disks (a network folder would cost one more
+// request each).
+std::vector<std::wstring> ExplorerWindow::TreeWatchDirs() const {
+    std::vector<std::wstring> dirs;
+    if (!treeVisible_) {
+        return dirs;
+    }
+    for (const auto& [id, item] : treeItems_) {
+        const TreeNode* n = NodeOf(tree_, item);
+        if (!n || n->kind != kTreeFolder || !n->populated || n->path.empty() ||
+            !(TreeView_GetItemState(tree_, item, TVIS_EXPANDED) & TVIS_EXPANDED)) {
+            continue;
+        }
+        if (!std::any_of(dirs.begin(), dirs.end(), [&](const std::wstring& d) { return EqualsPath(d, n->path); }) &&
+            ListsWithAnswer(n->path)) {
+            dirs.push_back(n->path);
+        }
+    }
+    std::sort(dirs.begin(), dirs.end(), [](const std::wstring& a, const std::wstring& b) { return Lower(a) < Lower(b); });
+    if (dirs.size() > kMaxTreeWatches) {
+        dirs.resize(kMaxTreeWatches);
+    }
+    return dirs;
 }
 
 HTREEITEM ExplorerWindow::FindChildByPath(HTREEITEM parent, const std::wstring& path) {
@@ -5238,6 +5451,9 @@ void ExplorerWindow::BeginDrag(int paneIndex, bool /*rightButton*/) {
 // =================================================================================================
 
 std::wstring ExplorerWindow::DropDirectory(int paneIndex, POINT screenPt) {
+    if (paneIndex == kTreeDropPane) {
+        return TreeDropDirectory(screenPt);
+    }
     Pane& p = panes_[paneIndex];
     const Tab& t = p.Cur();
     if (!t.archive.empty()) {
@@ -5279,7 +5495,56 @@ std::wstring ExplorerWindow::DropDirectory(int paneIndex, POINT screenPt) {
 }
 
 void ExplorerWindow::DropLeave(int paneIndex) {
+    if (paneIndex == kTreeDropPane) {
+        TreeView_SelectDropTarget(tree_, nullptr);
+        treeDropItem_ = nullptr;
+        return;
+    }
     SetDropHighlight(paneIndex, -1);
+}
+
+// Folder of the tree under the pointer. As in Windows Explorer, a closed folder opens when the pointer stays on it,
+// and the tree scrolls when the pointer is near its top or bottom edge.
+std::wstring ExplorerWindow::TreeDropDirectory(POINT screenPt) {
+    POINT cp = screenPt;
+    ScreenToClient(tree_, &cp);
+    const ULONGLONG now = GetTickCount64();
+    RECT rc{};
+    GetClientRect(tree_, &rc);
+    const int edge = std::max(8, TreeView_GetItemHeight(tree_));
+    if ((cp.y < edge || cp.y >= rc.bottom - edge) && now - treeDropScrolled_ >= 120) {
+        treeDropScrolled_ = now;
+        TreeView_SelectDropTarget(tree_, nullptr);  // not drawn at its old place while scrolling
+        SendMessageW(tree_, WM_VSCROLL, cp.y < edge ? SB_LINEUP : SB_LINEDOWN, 0);
+    }
+    TVHITTESTINFO hit{};
+    hit.pt = cp;
+    HTREEITEM item = TreeView_HitTest(tree_, &hit);
+    if (!(hit.flags & (TVHT_ONITEM | TVHT_ONITEMBUTTON | TVHT_ONITEMINDENT | TVHT_ONITEMRIGHT))) {
+        item = nullptr;
+    }
+    if (item != treeDropItem_) {
+        treeDropItem_ = item;
+        treeDropSince_ = now;
+    } else if (item && now - treeDropSince_ >= 700) {
+        treeDropSince_ = now;
+        if (!(TreeView_GetItemState(tree_, item, TVIS_EXPANDED) & TVIS_EXPANDED)) {
+            TreeView_Expand(tree_, item, TVE_EXPAND);
+        }
+    }
+    const TreeNode* node = item ? NodeOf(tree_, item) : nullptr;
+    std::wstring dir = node && node->kind == kTreeFolder ? node->path : std::wstring();
+    // Nothing to do in the drag's own folder; a folder cannot go into itself or one of its subfolders.
+    if (!dir.empty() && !dragSourceDir_.empty() && dragSourcePane_ >= 0 && EqualsPath(dir, dragSourceDir_)) {
+        dir.clear();
+    }
+    for (const auto& d : dragPaths_) {
+        if (!dir.empty() && IsSameOrInside(d, dir)) {
+            dir.clear();
+        }
+    }
+    TreeView_SelectDropTarget(tree_, dir.empty() ? nullptr : item);
+    return dir;
 }
 
 void ExplorerWindow::DropCompleted(int /*paneIndex*/) {
@@ -5407,6 +5672,10 @@ void ExplorerWindow::OnFileOpDone(LPARAM lParam) {
                 }
             }
         }
+        // The tree too, without waiting for Windows' notification (about a second).
+        treeRefreshDirs_.insert(treeRefreshDirs_.end(), r->affected.begin(), r->affected.end());
+        KillTimer(hwnd_, kTimerTreeRefresh);
+        RefreshTreeFolders();
 
         if (r->aborted) {
             FlashStatus(T(S::OpInterrupted));
